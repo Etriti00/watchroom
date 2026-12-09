@@ -180,6 +180,7 @@ export function useCall(client: RoomClient, enabled: boolean) {
     return () => {
       cancelled = true
       off()
+      client.leaveCall()
       void roomRef.current?.disconnect()
       roomRef.current = null
     }

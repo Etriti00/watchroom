@@ -1,7 +1,7 @@
-import { createHmac } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 import { CLOSE } from '@watchroom/protocol'
 import { API, TestClient, createRoom } from '../fixtures/wsclient'
+import { callIdentities, joinSignal } from '../fixtures/livekit'
 
 const media = {
   mediaId: 'url:0123456789abcdef',
@@ -503,34 +503,3 @@ test.describe('room lifecycle timers (shortened in the test environment)', () =>
     guest.close()
   })
 })
-
-/** Joins a LiveKit room's signal channel the way a browser does. Null if the server refuses. */
-async function joinSignal(url: string, token: string): Promise<WebSocket | null> {
-  const ws = new WebSocket(
-    `${url}/rtc?access_token=${token}&protocol=15&sdk=js&version=2.26.2&auto_subscribe=1`,
-  )
-  return new Promise((resolve) => {
-    ws.addEventListener('message', () => resolve(ws), { once: true })
-    ws.addEventListener('close', () => resolve(null), { once: true })
-  })
-}
-
-/** Identities in a LiveKit room, asked with an admin token signed by the local dev key. */
-async function callIdentities(url: string, room: string): Promise<string[]> {
-  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url')
-  const now = Math.floor(Date.now() / 1000)
-  const head = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ iss: 'devkey', nbf: now - 5, exp: now + 60, video: { room, roomAdmin: true } })}`
-  const jwt = `${head}.${createHmac('sha256', 'secret').update(head).digest('base64url')}`
-  const res = await fetch(
-    `${url.replace(/^ws/, 'http')}/twirp/livekit.RoomService/ListParticipants`,
-    {
-      method: 'POST',
-      headers: { authorization: `Bearer ${jwt}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ room }),
-    },
-  )
-  if (res.status === 404) return []
-  expect(res.ok).toBe(true)
-  const body = (await res.json()) as { participants?: { identity: string }[] }
-  return (body.participants ?? []).map((p) => p.identity)
-}

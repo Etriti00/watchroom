@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { joinParty, newPerson, startParty } from '../fixtures/room'
+import { callIdentities, dropPartySocket, lastCallGrant, recordSockets } from '../fixtures/livekit'
 
 // Needs a LiveKit dev server on 127.0.0.1:7880 (see README). Skipped when it is not running.
 test.beforeAll(async () => {
@@ -96,6 +97,56 @@ test('after someone is removed, everyone else stays in the call with their camer
       timeout: 15_000,
     })
     .toBeGreaterThan(0)
+  await host.ctx.close()
+  await guest.ctx.close()
+  await other.ctx.close()
+})
+
+test('someone who reconnected still follows the call when another person is removed', async ({
+  browser,
+}) => {
+  const host = await newPerson(browser, 'Alex')
+  const guest = await newPerson(browser, 'Sam')
+  const other = await newPerson(browser, 'Kim')
+  await recordSockets(host.page)
+  await recordSockets(other.page)
+  const url = await startParty(host.page, 'Alex')
+  await joinParty(guest.page, url, 'Sam')
+  await joinParty(other.page, url, 'Kim')
+  await expect(other.page.getByRole('button', { name: 'Microphone (M)' })).toBeVisible({
+    timeout: 15_000,
+  })
+  await expect.poll(() => lastCallGrant(host.page)).not.toBeNull()
+  await expect.poll(() => lastCallGrant(other.page)).not.toBeNull()
+  const before = (await lastCallGrant(host.page))!
+  const kim = (await lastCallGrant(other.page))!.identity
+
+  // Kim's party connection drops and comes back on a new socket; the call itself stays up.
+  await dropPartySocket(other.page)
+  await expect
+    .poll(
+      () =>
+        other.page.evaluate(
+          () =>
+            (window as unknown as { __sockets: WebSocket[] }).__sockets.filter((ws) =>
+              ws.url.includes('/v1/rooms/'),
+            ).length,
+        ),
+      { timeout: 15_000 },
+    )
+    .toBe(2)
+  await expect(other.page.getByTestId('connection')).toContainText('Live', { timeout: 15_000 })
+
+  await host.page.getByRole('tab', { name: /People/ }).click()
+  await host.page.getByRole('button', { name: 'Remove: Sam' }).click()
+  await host.page.getByRole('button', { name: 'Remove Sam' }).click()
+
+  // The host moves to a new call room, and Kim is in it too.
+  await expect.poll(async () => (await lastCallGrant(host.page))?.room).not.toBe(before.room)
+  const after = (await lastCallGrant(host.page))!
+  await expect
+    .poll(() => callIdentities('ws://127.0.0.1:7880', after.room), { timeout: 15_000 })
+    .toContain(kim)
   await host.ctx.close()
   await guest.ctx.close()
   await other.ctx.close()

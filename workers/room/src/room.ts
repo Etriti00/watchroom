@@ -58,6 +58,8 @@ interface Meta {
   membersCreated?: number
   /** Increases on every kick, which moves the call to a new LiveKit room (see onKick). */
   callEpoch?: number
+  /** Old call rooms whose close failed; the alarm retries them, since a removed member could rejoin one. */
+  staleCallRooms?: string[]
   settings: Settings
 }
 
@@ -99,6 +101,7 @@ const HELLO_TIMEOUT_MS = 5000
 /** Distinct members a room may ever create; joining with an existing token is always allowed. */
 const MAX_MEMBERS_EVER = 256
 const MEMBER_KEY = 'member:'
+const STALE_CALL_RETRY_MS = 30_000
 
 /** Rate limits per connection: [per second, burst]. */
 const RATES: Record<ClientMessage['t'] | 'all', [number, number]> = {
@@ -272,6 +275,12 @@ export class Room extends DurableObject<Env> {
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
+    // Answer the client's close frame, or its socket waits in CLOSING and never reconnects.
+    try {
+      ws.close(1000, 'closed')
+    } catch {
+      // Already closed by the runtime: nothing left to answer.
+    }
     await this.onDisconnect(ws)
   }
 
@@ -510,7 +519,7 @@ export class Room extends DurableObject<Env> {
       const a = this.att(ws)
       if (a?.inCall && a.memberId && a.memberId !== removed) await this.sendCallToken(ws, a)
     }
-    await closeCall(this.env, old).catch(() => undefined)
+    await this.closeOldCall(old)
     log('info', 'call.moved')
   }
 
@@ -609,9 +618,31 @@ export class Room extends DurableObject<Env> {
   // ------------------------------------------------------------------ alarms and lifecycle
 
   /** Arm the single alarm for the earliest deadline. `closing` is a socket being closed. */
+  private async closeOldCall(room: string): Promise<void> {
+    try {
+      await closeCall(this.env, room)
+    } catch {
+      // Logged inside. Keep it and retry from the alarm.
+      const stale = this.meta!.staleCallRooms ?? []
+      if (!stale.includes(room)) this.meta!.staleCallRooms = [...stale, room].slice(-16)
+      await this.ctx.storage.put('meta', this.meta)
+      await this.armAlarm()
+    }
+  }
+
+  private async retryStaleCalls(): Promise<void> {
+    const stale = this.meta?.staleCallRooms ?? []
+    if (stale.length === 0) return
+    const left: string[] = []
+    for (const room of stale) await closeCall(this.env, room).catch(() => left.push(room))
+    this.meta!.staleCallRooms = left
+    await this.ctx.storage.put('meta', this.meta)
+  }
+
   private async armAlarm(closing?: WebSocket): Promise<void> {
     const now = Date.now()
     const due: number[] = []
+    if (this.meta?.staleCallRooms?.length) due.push(now + STALE_CALL_RETRY_MS)
     const sockets = this.ctx.getWebSockets().filter((s) => s !== closing)
     if (this.meta?.claimDeadline) due.push(this.meta.claimDeadline)
     const host = this.meta?.hostMemberId
@@ -642,6 +673,7 @@ export class Room extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     const meta = this.meta
     if (!meta) return
+    await this.retryStaleCalls()
     const now = Date.now()
     const sockets = this.ctx.getWebSockets()
     for (const s of sockets) {

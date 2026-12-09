@@ -179,7 +179,8 @@ input[type='range'].seek::-webkit-slider-thumb {
   height: 14px;
   margin-top: -5px;
   border-radius: 999px;
-  background: #fff;
+  /* Foreground colored, so the handle keeps strong contrast on light and dark bars. */
+  background: var(--color-fg);
   box-shadow: 0 0 0 4px rgb(255 107 74 / 0.35);
 }
 input[type='range'].seek::-moz-range-track {
@@ -197,5 +198,6 @@ input[type='range'].seek::-moz-range-thumb {
   height: 14px;
   border: 0;
   border-radius: 999px;
-  background: #fff;
+  /* Foreground colored, so the handle keeps strong contrast on light and dark bars. */
+  background: var(--color-fg);
 }

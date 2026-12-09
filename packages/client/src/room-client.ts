@@ -64,6 +64,7 @@ const PONG_TIMEOUT_MS = 25_000
 export class RoomClient {
   readonly clock = new ClockEstimator()
   private ws: SocketLike | null = null
+  private inCall = false
   private snap: RoomSnapshot = {
     phase: 'connecting',
     endReason: null,
@@ -184,7 +185,12 @@ export class RoomClient {
 
   /** Force a reconnect, for example after the network comes back. */
   reconnect(): void {
-    this.ws?.close(4000, 'reconnect')
+    const ws = this.ws
+    if (!ws) return
+    ws.close(4000, 'reconnect')
+    // Do not wait for the close event: on a dead network it may never come. The late event, if
+    // any, is ignored because this socket is no longer current.
+    this.onClose(ws, 4000)
   }
 
   close(): void {
@@ -224,6 +230,9 @@ export class RoomClient {
           lkAvailable: msg.lkAvailable,
         })
         this.lastPongAt = this.now()
+        // A new socket is not marked as in the call on the server. Ask again, so this client is
+        // included when the call moves to a new room (see the server's moveCall).
+        if (this.inCall) this.send({ t: 'lk' })
         this.pingBurst()
         this.steadyPings()
         return
@@ -362,8 +371,14 @@ export class RoomClient {
     this.send({ t: 'presence', a: away ? 'away' : 'active' })
   }
 
+  /** Ask for a call token now and after every reconnect, until leaveCall(). */
   requestLiveKit(): void {
+    this.inCall = true
     this.send({ t: 'lk' })
+  }
+
+  leaveCall(): void {
+    this.inCall = false
   }
 
   skipWaiting(): void {
