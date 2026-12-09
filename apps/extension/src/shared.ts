@@ -37,7 +37,7 @@ export type RuntimeRequest = z.infer<typeof RuntimeRequest>
 
 /** Frames on the `ws` port between a content script and the background relay. */
 export const PortFrame = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('open') }),
+  z.object({ type: z.literal('open'), roomId: RoomId.optional() }),
   z.object({ type: z.literal('message'), data: z.string().max(65_536) }),
   z.object({ type: z.literal('close'), code: z.number().int() }),
 ])

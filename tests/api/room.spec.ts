@@ -181,6 +181,30 @@ test.describe('WebSocket', () => {
     host.close()
   })
 
+  test('the server only accepts https media links', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    for (const url of [
+      'javascript:alert(1)',
+      'http://example.com/clip.mp4',
+      'data:video/mp4;base64,AAAA',
+    ]) {
+      host.send({
+        t: 'ctl',
+        id: 'l',
+        a: 'load',
+        m: { ...media, source: { kind: 'url', url } },
+        br: 0,
+      })
+      expect((await host.next('error')).code).toBe('bad_message')
+    }
+    // Nothing reached the other viewer.
+    await expect(guest.next('state', (s) => s.cause === 'load', 1000)).rejects.toThrow(/timeout/)
+    host.close()
+    guest.close()
+  })
+
   test('kicked members are disconnected and cannot rejoin with their token', async () => {
     const { roomId, host } = await hostedRoom()
     const guest = new TestClient(roomId)

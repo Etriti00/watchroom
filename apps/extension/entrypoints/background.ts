@@ -82,8 +82,15 @@ export default defineBackground(() => {
       const f = PortFrame.safeParse(raw)
       if (!f.success) return
       if (f.data.type === 'open') {
+        // One socket per port: a repeated open must not leak the first one.
+        if (ws) return
         const binding = await getBinding()
-        if (!binding || !wsUrlAllowed(binding.wsUrl)) {
+        // The tab's party must still be the bound one, or a stale tab would join the new party.
+        if (
+          !binding ||
+          !wsUrlAllowed(binding.wsUrl) ||
+          (f.data.roomId !== undefined && f.data.roomId !== binding.roomId)
+        ) {
           send({ type: 'close', code: 4404 })
           return
         }

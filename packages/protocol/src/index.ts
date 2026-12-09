@@ -47,13 +47,20 @@ export const MediaId = z
     /^(netflix|disney|prime|hulu|max|crunchyroll|youtube|url|livekit|page):[A-Za-z0-9_.:-]{1,180}$/,
   )
 
+/** Only https media links are ever shared: rejected on the server, not just in the app. */
+const HttpsUrl = z
+  .string()
+  .max(LIMITS.url)
+  .url()
+  .refine((v) => v.startsWith('https://'), 'Only https links are allowed.')
+
 export const MediaSource = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('url'), url: z.string().url().max(LIMITS.url) }),
+  z.object({ kind: z.literal('url'), url: HttpsUrl }),
   z.object({ kind: z.literal('youtube'), videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/) }),
   z.object({
     kind: z.literal('site'),
     site: z.string().max(20),
-    url: z.string().url().max(LIMITS.url),
+    url: HttpsUrl,
   }),
   z.object({ kind: z.literal('tab') }),
 ])

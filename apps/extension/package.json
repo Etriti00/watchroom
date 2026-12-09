@@ -5,12 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "wxt",
-    "build": "wxt build",
-    "build:firefox": "wxt build -b firefox",
+    "build": "wxt build --mode sideload",
+    "build:firefox": "wxt build --mode sideload -b firefox",
     "zip": "wxt zip",
     "typecheck": "wxt prepare && tsc -p .",
     "postinstall": "wxt prepare",
-    "build:e2e": "wxt build --mode e2e"
+    "build:e2e": "wxt build --mode e2e",
+    "build:store": "wxt build"
   },
   "dependencies": {
     "@watchroom/client": "workspace:*",

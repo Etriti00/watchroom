@@ -17,6 +17,8 @@ import { YouTubeAdapter } from '../player/youtube'
 export interface ActivePlayer {
   adapter: PlayerAdapter & { getDuration?: () => number; setVolume?: (v: number) => void }
   video?: HTMLVideoElement
+  /** Frees resources the player owns (for example an hls.js instance). */
+  release?: () => void
 }
 
 interface StageProps {
@@ -70,7 +72,11 @@ function useBoundPlayer(
     let disposed = false
     let cleanup: (() => void) | null = null
     void make().then((active) => {
-      if (!active || disposed) return
+      if (!active) return
+      if (disposed) {
+        active.release?.()
+        return
+      }
       const bound = bindPlayer(client, active.adapter, {
         onBlocked: () => toast(m.onlyHost, 'warning'),
         onAutoplayBlocked: () => setNeedsClick(true),
@@ -80,6 +86,7 @@ function useBoundPlayer(
       onPlayer(active)
       cleanup = () => {
         bound.dispose()
+        active.release?.()
         onPlayer(null)
       }
     })
@@ -116,16 +123,22 @@ function UrlPlayer(p: StageProps & { source: Extract<MediaSource, { kind: 'url' 
         isHls && !video.canPlayType('application/vnd.apple.mpegurl')
           ? (await import('hls.js')).default
           : null
+      let release: (() => void) | undefined
       if (Hls?.isSupported()) {
         const hls = new Hls({ lowLatencyMode: false })
         hls.on(Hls.Events.ERROR, (_e, d) => d.fatal && setError(true))
         hls.loadSource(p.source.url)
         hls.attachMedia(video)
+        release = () => hls.destroy()
       } else {
         video.src = p.source.url
       }
       video.onerror = () => setError(true)
-      return { adapter: new Html5Adapter(video, 'webplayer'), video }
+      return {
+        adapter: new Html5Adapter(video, 'webplayer'),
+        video,
+        ...(release ? { release } : {}),
+      }
     },
     p.onPlayer,
     [allowed, p.source.url],
@@ -330,8 +343,7 @@ function SourcePicker(p: StageProps) {
       p.client.load({ mediaId: `youtube:${c.videoId}`, title: 'YouTube video', source: c })
     } else if (c.kind === 'url') {
       consent.grant(p.roomId, new URL(c.url).origin)
-      const name =
-        decodeURIComponent(new URL(c.url).pathname.split('/').pop() ?? '') || new URL(c.url).host
+      const name = fileNameOf(c.url)
       p.client.load({ mediaId: await mediaIdForUrl(c.url), title: name.slice(0, 120), source: c })
     }
   }
@@ -483,4 +495,16 @@ function Card({ children, tone }: { children: React.ReactNode; tone?: 'danger' }
       {children}
     </div>
   )
+}
+
+/** A readable title for a pasted link: the decoded file name, or the host for odd paths. */
+function fileNameOf(url: string): string {
+  const u = new URL(url)
+  const last = u.pathname.split('/').pop() ?? ''
+  try {
+    return decodeURIComponent(last) || u.host
+  } catch {
+    // A malformed escape such as %E0%A4 is not decodable; show it as typed.
+    return last || u.host
+  }
 }

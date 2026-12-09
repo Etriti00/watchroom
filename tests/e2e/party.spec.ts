@@ -243,3 +243,14 @@ test('an expired seat is forgotten and the person can join again', async ({ brow
   await host.ctx.close()
   await guest.ctx.close()
 })
+
+test('a link with a malformed escape still plays', async ({ browser }) => {
+  const host = await newPerson(browser, 'Alex')
+  await startParty(host.page, 'Alex')
+  // %E0%A4 is an incomplete UTF-8 sequence; decoding it used to throw and nothing happened.
+  await loadLink(host.page, 'https://media.example.test/movies/bad%E0%A4name.webm')
+  await expect(host.page.getByTestId('room-video')).toHaveJSProperty('readyState', 4, {
+    timeout: 15_000,
+  })
+  await host.ctx.close()
+})

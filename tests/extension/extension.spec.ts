@@ -153,6 +153,29 @@ test.describe('extension', () => {
     await guestCtx.close()
   })
 
+  test('a streaming tab leaves the old party when another party is bound', async () => {
+    const ctx = await launchWithExtension()
+    const app = await ctx.newPage()
+    await startParty(app, 'Alex')
+    const tab = await useTab(ctx, `https://www.youtube.com/watch?v=${YT_ID}`)
+    await expect(app.getByRole('heading', { name: 'Playing on YouTube' })).toBeVisible({
+      timeout: 15_000,
+    })
+    // Starting a new party rebinds the extension to it.
+    await app.bringToFront()
+    // The app remembers the name now, so the second party goes live without the join card.
+    await app.goto('/')
+    await app.getByRole('button', { name: 'Start a party' }).click()
+    await expect(app.getByTestId('connection')).toContainText('Live')
+    // Coming back to the tab offers the new party instead of staying in the old one.
+    await tab.bringToFront()
+    await tab.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect(tab.getByRole('button', { name: /Watch with your party/ })).toBeVisible({
+      timeout: 10_000,
+    })
+    await ctx.close()
+  })
+
   test('Netflix seeks go through the player API, never currentTime', async () => {
     const hostCtx = await launchWithExtension()
     const guestCtx = await launchWithExtension()

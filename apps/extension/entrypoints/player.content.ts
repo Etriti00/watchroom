@@ -20,21 +20,38 @@ export default defineContentScript({
     const site = siteForUrl(new URL(location.href))
     let overlay: Overlay | null = null
     let started = false
+    /** The running party session in this tab, if any. */
+    let session: { roomId: string; stop: () => void } | null = null
 
-    const check = async () => {
-      if (started || ctx.isInvalid) return
+    const readBinding = async (): Promise<Binding | null> => {
       const raw: unknown = await browser.runtime
         .sendMessage({ kind: 'getBinding' })
         .catch(() => null)
       const b = Binding.safeParse(raw)
-      if (!b.success) {
+      return b.success ? b.data : null
+    }
+
+    const check = async () => {
+      if (ctx.isInvalid) return
+      const binding = await readBinding()
+      // The web app bound another party (or none): leave the old one in this tab.
+      if (session && session.roomId !== binding?.roomId) {
+        session.stop()
+        session = null
+        started = false
+        overlay?.destroy()
+        overlay = null
+      }
+      if (started) return
+      if (!binding) {
         overlay?.destroy()
         overlay = null
         return
       }
       if (!overlay) {
         overlay = new Overlay({
-          onUse: () => void start(b.data),
+          // Read the binding at click time, never the one from when the pill appeared.
+          onUse: () => void readBinding().then((b) => b && start(b)),
           onChat: (t) => client?.chat(t),
           onReact: (e) => client?.react(e),
           onOpenTitle: () => {
@@ -84,7 +101,7 @@ export default defineContentScript({
         role: 'player',
         version: VERSION,
         token: binding.token,
-        createSocket: () => new PortSocket(),
+        createSocket: () => new PortSocket(binding.roomId),
       })
       client = c
       let adapter = new SiteAdapter(site, video)
@@ -163,15 +180,25 @@ export default defineContentScript({
         }
         reconcile()
       }
-      ctx.setInterval(() => void onNavigate(), 1000)
+      const navTimer = ctx.setInterval(() => void onNavigate(), 1000)
 
-      document.addEventListener('visibilitychange', () => {
+      const onVisibility = () => {
         c.presence(document.hidden)
         if (!document.hidden) c.resyncClock()
-      })
-      ctx.onInvalidated(() => {
+      }
+      document.addEventListener('visibilitychange', onVisibility)
+      const stop = () => {
+        clearInterval(navTimer)
+        document.removeEventListener('visibilitychange', onVisibility)
         bound?.dispose()
+        bound = null
+        adapter.dispose()
         c.close()
+        client = null
+      }
+      session = { roomId: binding.roomId, stop }
+      ctx.onInvalidated(() => {
+        stop()
         ov.destroy()
       })
     }

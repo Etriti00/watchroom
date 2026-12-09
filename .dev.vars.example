@@ -3,4 +3,4 @@ LIVEKIT_URL=ws://127.0.0.1:7880
 LIVEKIT_API_KEY=devkey
 LIVEKIT_API_SECRET=secret
 CREATE_CODE=
-LOG_SALT=change-me
+APP_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
