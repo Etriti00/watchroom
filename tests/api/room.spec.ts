@@ -410,11 +410,10 @@ test.describe('voice and video permissions', () => {
 })
 
 test('a room stops creating members after its lifetime cap, but members can still return', async () => {
-  test.setTimeout(120_000)
   const { roomId, host, welcome } = await hostedRoom()
   host.close()
-  // 255 more throwaway joins reach the cap of 256 members ever created.
-  for (let i = 0; i < 255; i++) {
+  // MAX_MEMBERS_EVER is 40 here (256 in production): 39 more joins reach the cap.
+  for (let i = 0; i < 39; i++) {
     const c = new TestClient(roomId)
     await c.hello(`Throwaway ${i}`)
     c.close()
@@ -433,4 +432,51 @@ test('a room stops creating members after its lifetime cap, but members can stil
   const w = await back.hello('Host', { token: welcome.token })
   expect(w.memberId).toBe(welcome.memberId)
   back.close()
+})
+
+test.describe('room lifecycle timers (shortened in the test environment)', () => {
+  test('a room nobody claims is removed after the claim deadline', async () => {
+    test.setTimeout(45_000)
+    const { json } = await createRoom()
+    // UNCLAIMED_TTL_MS is 20 s here (60 s in production).
+    await expect
+      .poll(async () => (await fetch(`${API}/v1/rooms/${json.roomId}`)).status, {
+        timeout: 35_000,
+        intervals: [1000],
+      })
+      .toBe(404)
+  })
+
+  test('an empty room expires after the idle period', async () => {
+    test.setTimeout(45_000)
+    const { roomId, host } = await hostedRoom()
+    host.close()
+    // IDLE_EXPIRY_MS is 15 s here (24 h in production).
+    await expect
+      .poll(async () => (await fetch(`${API}/v1/rooms/${roomId}`)).status, {
+        timeout: 35_000,
+        intervals: [1000],
+      })
+      .toBe(404)
+  })
+
+  test('the room stops waiting for a stuck viewer after the wait timeout', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
+    await guest.next('state', (s) => s.cause === 'load')
+    host.send({ t: 'ctl', id: 'p', a: 'play', br: 1 })
+    await guest.next('state', (s) => s.state.playing)
+    guest.send({ t: 'status', s: 'ad', sync: 'behind' })
+    await host.next('state', (s) => s.cause === 'auto_wait', 5000)
+    // WAIT_TIMEOUT_MS is 4 s here (60 s in production); the viewer never recovers.
+    const resumed = await host.next('state', (s) => s.cause === 'auto_resume', 8000)
+    expect(resumed.state.playing).toBe(true)
+    await expect(host.next('state', (s) => s.cause === 'auto_wait', 2500)).rejects.toThrow(
+      /timeout/,
+    )
+    host.close()
+    guest.close()
+  })
 })

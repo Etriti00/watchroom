@@ -15,6 +15,7 @@ import {
   type SyncStatus,
 } from '@watchroom/protocol'
 import {
+  WAIT_TIMEOUT_MS,
   applyControl,
   computeLead,
   initialState,
@@ -34,8 +35,12 @@ import { Bucket, log, randomId, safeEqual, sha256 } from './util.js'
 export interface Env extends LiveKitEnv {
   ROOM: DurableObjectNamespace<Room>
   CREATE_CODE?: string
+  /** Timing overrides, set only by the local E2E environment. Production uses the defaults. */
   HOST_GRACE_MS?: string
   IDLE_EXPIRY_MS?: string
+  UNCLAIMED_TTL_MS?: string
+  WAIT_TIMEOUT_MS?: string
+  MAX_MEMBERS_EVER?: string
 }
 
 interface Meta {
@@ -85,6 +90,7 @@ const UNCLAIMED_TTL_MS = 60_000
 const HELLO_TIMEOUT_MS = 5000
 /** Distinct members a room may ever create; joining with an existing token is always allowed. */
 const MAX_MEMBERS_EVER = 256
+const MEMBER_KEY = 'member:'
 
 /** Rate limits per connection: [per second, burst]. */
 const RATES: Record<ClientMessage['t'] | 'all', [number, number]> = {
@@ -126,7 +132,7 @@ export class Room extends DurableObject<Env> {
       this.meta = (await ctx.storage.get<Meta>('meta')) ?? null
       const pb = await ctx.storage.get<PlaybackRecord>('playback')
       if (pb) this.playback = { ...pb, excused: pb.excused ?? [] }
-      const ms = (await ctx.storage.get<StoredMember[]>('members')) ?? []
+      const ms = (await ctx.storage.list<StoredMember>({ prefix: MEMBER_KEY })).values()
       for (const m of ms) this.members.set(m.id, m)
       this.chat = (await ctx.storage.get<ChatMessage[]>('chat')) ?? []
     })
@@ -142,12 +148,12 @@ export class Room extends DurableObject<Env> {
       createdAt: now,
       lastActivityAt: now,
       claimHash,
-      claimDeadline: now + UNCLAIMED_TTL_MS,
+      claimDeadline: now + Number(this.env.UNCLAIMED_TTL_MS ?? UNCLAIMED_TTL_MS),
       hostMemberId: null,
       settings: { controlMode: 'everyone', locked: false, waitForBuffering: true, mode },
     }
     await this.ctx.storage.put('meta', this.meta)
-    await this.ctx.storage.setAlarm(now + UNCLAIMED_TTL_MS)
+    await this.ctx.storage.setAlarm(now + Number(this.env.UNCLAIMED_TTL_MS ?? UNCLAIMED_TTL_MS))
   }
 
   info(): RoomInfo | null {
@@ -305,7 +311,7 @@ export class Room extends DurableObject<Env> {
       if (meta.settings.locked) return this.closeWs(ws, CLOSE.locked, 'locked')
       if (
         this.onlineMemberIds().size >= LIMITS.maxMembers ||
-        (meta.membersCreated ?? 0) >= MAX_MEMBERS_EVER
+        (meta.membersCreated ?? 0) >= this.maxMembersEver()
       )
         return this.closeWs(ws, CLOSE.full, 'full')
       meta.membersCreated = (meta.membersCreated ?? 0) + 1
@@ -333,7 +339,7 @@ export class Room extends DurableObject<Env> {
     a.role = msg.client.role
     a.status = a.role === 'player' ? 'ready' : 'no_player'
     ws.serializeAttachment(a)
-    await this.persistMembers()
+    await this.persistMember(member)
     await this.ctx.storage.put('meta', meta)
 
     this.send(ws, {
@@ -466,7 +472,7 @@ export class Room extends DurableObject<Env> {
     const m = this.members.get(target)
     if (!m) return
     m.banned = true
-    await this.persistMembers()
+    await this.persistMember(m)
     for (const s of this.socketsOf(target)) this.closeWs(s, CLOSE.kicked, 'removed')
     log('info', 'kick')
     // Also drop them from voice and video. A failure is logged inside; the ban itself already holds.
@@ -511,6 +517,7 @@ export class Room extends DurableObject<Env> {
       now,
       waitSince: this.playback.waitSince,
       excused: this.playback.excused,
+      waitTimeoutMs: Number(this.env.WAIT_TIMEOUT_MS ?? WAIT_TIMEOUT_MS),
       members: players.map((p) => ({ id: p.memberId!, status: p.status, since: p.statusSince })),
     })
     if (d.kind === 'pause') void this.autoPause(d.waitingFor)
@@ -726,10 +733,16 @@ export class Room extends DurableObject<Env> {
     if (member) this.broadcast({ t: 'member', op, member }, exclude)
   }
 
-  private async persistMembers(): Promise<void> {
-    // Never pruned: dropping a record would lock that person (possibly the host) out. Storage
-    // stays bounded because a room creates at most MAX_MEMBERS_EVER members (about 40 KB).
-    await this.ctx.storage.put('members', [...this.members.values()])
+  /**
+   * One key per member, so a join is one small write. Records are never pruned: dropping one
+   * would lock that person (possibly the host) out. A room creates at most maxMembersEver().
+   */
+  private async persistMember(member: StoredMember): Promise<void> {
+    await this.ctx.storage.put(MEMBER_KEY + member.id, member)
+  }
+
+  private maxMembersEver(): number {
+    return Number(this.env.MAX_MEMBERS_EVER ?? MAX_MEMBERS_EVER)
   }
 
   private allow(connId: string, kind: keyof typeof RATES): boolean {

@@ -8,6 +8,8 @@ export interface WaitInput {
   waitSince: number | null
   /** Members the room stopped waiting for (timeout, skip, manual play) until they are ready. */
   excused: readonly string[]
+  /** How long a room waits before giving up on stalled members. Defaults to WAIT_TIMEOUT_MS. */
+  waitTimeoutMs?: number
   /** Per member player status and since when it has been in that status. */
   members: ReadonlyArray<{ id: string; status: PlayerStatus; since: number }>
 }
@@ -40,7 +42,8 @@ export function waitDecision(i: WaitInput): WaitDecision {
     const stillWaiting = counted.filter((m) => isStalled(m.status)).map((m) => m.id)
     if (stillWaiting.length === 0) return { kind: 'resume', excuse: [] }
     // Give up on whoever is still stuck, and do not pause for them again until they recover.
-    const timedOut = i.waitSince !== null && i.now - i.waitSince >= WAIT_TIMEOUT_MS
+    const timedOut =
+      i.waitSince !== null && i.now - i.waitSince >= (i.waitTimeoutMs ?? WAIT_TIMEOUT_MS)
     if (timedOut) return { kind: 'resume', excuse: stillWaiting }
     return { kind: 'update', waitingFor: stillWaiting }
   }
