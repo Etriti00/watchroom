@@ -83,6 +83,8 @@ interface Attachment {
   drift: number | null
   rtt: number
   away: boolean
+  /** Microphone and camera flags, kept here so they survive hibernation. */
+  voice: { mic: boolean; cam: boolean }
   openedAt: number
 }
 
@@ -120,8 +122,8 @@ export class Room extends DurableObject<Env> {
   }
   private members = new Map<string, StoredMember>()
   private chat: ChatMessage[] = []
-  private voice = new Map<string, { mic: boolean; cam: boolean }>()
   private buckets = new Map<string, Map<string, Bucket>>()
+  /** Recent RTTs per member, only for sizing the lead; after an eviction it refills from status. */
   private rtts = new Map<string, number[]>()
   private violations = new Map<string, number[]>()
   private waitTimer: ReturnType<typeof setTimeout> | null = null
@@ -187,6 +189,7 @@ export class Room extends DurableObject<Env> {
       drift: null,
       rtt: 0,
       away: false,
+      voice: { mic: false, cam: false },
       openedAt: Date.now(),
     }
     server.serializeAttachment(att)
@@ -234,7 +237,8 @@ export class Room extends DurableObject<Env> {
       case 'status':
         return this.onStatus(ws, a, msg)
       case 'voice':
-        this.voice.set(a.memberId, { mic: msg.mic, cam: msg.cam })
+        a.voice = { mic: msg.mic, cam: msg.cam }
+        ws.serializeAttachment(a)
         return this.broadcastMember(a.memberId, 'update')
       case 'presence':
         a.away = msg.a === 'away'
@@ -549,6 +553,7 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put('playback', this.playback)
     this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_wait' })
     log('info', 'wait.start', { count: waitingFor.length })
+    await this.armAlarm()
   }
 
   private async resumeFromWait(by: 'auto' | 'user', excuse: string[]) {
@@ -584,6 +589,10 @@ export class Room extends DurableObject<Env> {
       const a = this.att(s)
       if (a && a.memberId === null) due.push(a.openedAt + HELLO_TIMEOUT_MS)
     }
+    // The buffering wait timer lives in memory; the alarm backs up its deadline across evictions.
+    if (this.playback.autoPaused && this.playback.waitSince !== null) {
+      due.push(this.playback.waitSince + Number(this.env.WAIT_TIMEOUT_MS ?? WAIT_TIMEOUT_MS))
+    }
     if (sockets.length === 0) due.push(now + Number(this.env.IDLE_EXPIRY_MS ?? 86_400_000))
     if (due.length) await this.ctx.storage.setAlarm(Math.max(now + 10, Math.min(...due)))
   }
@@ -609,6 +618,7 @@ export class Room extends DurableObject<Env> {
       log('info', 'room.expired')
       return this.destroy()
     }
+    if (this.playback.autoPaused) this.evaluateWait()
     if (meta.hostMemberId && this.socketsOf(meta.hostMemberId).length === 0) {
       // Other deadlines (such as a hello timeout) also fire this alarm: only pass the host on
       // once the host has really been away for the whole grace period.
@@ -721,7 +731,10 @@ export class Room extends DurableObject<Env> {
       status: player?.status ?? 'no_player',
       sync: player?.sync ?? 'in_sync',
       drift: player?.drift ?? null,
-      voice: this.voice.get(id) ?? { mic: false, cam: false },
+      voice: {
+        mic: atts.some((x) => x.voice?.mic === true),
+        cam: atts.some((x) => x.voice?.cam === true),
+      },
     }
   }
 
