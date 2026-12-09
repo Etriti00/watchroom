@@ -486,7 +486,8 @@ export class Room extends DurableObject<Env> {
   private async onKick(ws: WebSocket, a: Attachment, target: string) {
     if (!this.isHost(a) || target === a.memberId) return this.forbidden(ws)
     const m = this.members.get(target)
-    if (!m) return
+    // Already removed: moving the call again would only interrupt everyone else.
+    if (!m || m.banned) return
     m.banned = true
     await this.persistMember(m)
     for (const s of this.socketsOf(target)) this.closeWs(s, CLOSE.kicked, 'removed')
@@ -533,7 +534,7 @@ export class Room extends DurableObject<Env> {
 
   private async sendCallToken(ws: WebSocket, a: Attachment): Promise<void> {
     const member = this.members.get(a.memberId!)
-    if (!member) return
+    if (!member || member.banned) return
     const room = await this.lkRoomName()
     const token = await mintLiveKitToken(this.env, room, member.id, member.name, this.isHost(a))
     this.send(ws, { t: 'lk', url: this.env.LIVEKIT_URL!, token, room })
