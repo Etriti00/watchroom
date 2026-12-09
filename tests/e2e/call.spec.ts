@@ -151,3 +151,41 @@ test('someone who reconnected still follows the call when another person is remo
   await guest.ctx.close()
   await other.ctx.close()
 })
+
+test('if the camera cannot come back after the call moves, the microphone can still be muted', async ({
+  browser,
+}) => {
+  const host = await newPerson(browser, 'Alex')
+  const guest = await newPerson(browser, 'Sam')
+  const url = await startParty(host.page, 'Alex')
+  await joinParty(guest.page, url, 'Sam')
+  const mic = host.page.getByRole('button', { name: 'Microphone (M)', pressed: false })
+  await expect(mic).toBeVisible({ timeout: 15_000 })
+  await mic.click()
+  await host.page.getByRole('button', { name: 'Camera (C)', pressed: false }).click()
+  await expect(host.page.getByRole('button', { name: 'Camera (C)', pressed: true })).toBeVisible()
+
+  // From now on the camera is unavailable (busy in another app, or permission revoked).
+  await host.page.evaluate(() => {
+    const original = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices)
+    navigator.mediaDevices.getUserMedia = (c?: MediaStreamConstraints) =>
+      c?.video ? Promise.reject(new DOMException('Camera busy', 'NotReadableError')) : original(c)
+  })
+  await host.page.getByRole('tab', { name: /People/ }).click()
+  await host.page.getByRole('button', { name: 'Remove: Sam' }).click()
+  await host.page.getByRole('button', { name: 'Remove Sam' }).click()
+  await expect(guest.page.getByText('You were removed from this party.')).toBeVisible()
+
+  // The call moved; the microphone came back and the camera did not. Muting still works.
+  await expect(host.page.getByRole('button', { name: 'Camera (C)', pressed: false })).toBeVisible({
+    timeout: 15_000,
+  })
+  const live = host.page.getByRole('button', { name: 'Microphone (M)', pressed: true })
+  await expect(live).toBeVisible()
+  await live.click()
+  await expect(
+    host.page.getByRole('button', { name: 'Microphone (M)', pressed: false }),
+  ).toBeVisible()
+  await host.ctx.close()
+  await guest.ctx.close()
+})

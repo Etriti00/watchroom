@@ -14,8 +14,7 @@ interface WorkerEnv extends Env {
 }
 
 function rateScale(env: WorkerEnv): number {
-  const n = positiveNumberVar(env.RATE_LIMIT_SCALE, 1, 'RATE_LIMIT_SCALE')
-  return Number.isFinite(n) && n >= 1 ? n : 1
+  return positiveNumberVar(env.RATE_LIMIT_SCALE, 1, 'RATE_LIMIT_SCALE')
 }
 
 const app = new Hono<{ Bindings: WorkerEnv; Variables: { requestId: string } }>()

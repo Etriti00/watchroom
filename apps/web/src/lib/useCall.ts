@@ -154,25 +154,36 @@ export function useCall(client: RoomClient, enabled: boolean) {
       })
       try {
         await room.connect(grant.url, grant.token)
-        if (cancelled || roomRef.current !== room) {
-          await room.disconnect()
-          return
-        }
-        if (keep.mic) await room.localParticipant.setMicrophoneEnabled(true)
-        if (keep.cam) await room.localParticipant.setCameraEnabled(true, CAMERA_CAPTURE)
-        if (keep.mic || keep.cam) client.voice(keep.mic, keep.cam)
-        setState((s) => ({ ...s, status: 'connected', error: null }))
-        refresh()
-        // Audio playback may need a user gesture; unlock now if allowed, else on the next click.
-        void room.startAudio().catch(() => {})
-        const unlock = () => void room.startAudio().catch(() => {})
-        window.addEventListener('pointerdown', unlock, { once: true })
       } catch {
+        // Never leave a half open room behind: it could keep media flowing with no controls.
+        await room.disconnect().catch(() => {})
         if (roomRef.current !== room) return
         roomRef.current = null
         callRoom = null
         setState((s) => ({ ...s, status: 'error' }))
+        return
       }
+      if (cancelled || roomRef.current !== room) {
+        await room.disconnect()
+        return
+      }
+      setState((s) => ({ ...s, status: 'connected', error: null }))
+      // Audio playback may need a user gesture; unlock now if allowed, else on the next click.
+      void room.startAudio().catch(() => {})
+      const unlock = () => void room.startAudio().catch(() => {})
+      window.addEventListener('pointerdown', unlock, { once: true })
+      // Devices come back one by one; a failure (camera busy, permission revoked) is reported
+      // like any device error, and the call and its controls stay usable.
+      const lp = room.localParticipant
+      try {
+        if (keep.mic) await lp.setMicrophoneEnabled(true)
+        if (keep.cam) await lp.setCameraEnabled(true, CAMERA_CAPTURE)
+      } catch {
+        setState((s) => ({ ...s, error: 'denied' }))
+      }
+      wantRef.current = { mic: lp.isMicrophoneEnabled, cam: lp.isCameraEnabled }
+      if (keep.mic || keep.cam) client.voice(lp.isMicrophoneEnabled, lp.isCameraEnabled)
+      refresh()
     }
     // connect() handles its own failures by moving the call to the error state.
     const off = client.onLiveKit((grant) => void connect(grant))
@@ -181,6 +192,8 @@ export function useCall(client: RoomClient, enabled: boolean) {
       cancelled = true
       off()
       client.leaveCall()
+      // Turning the call back on later starts with devices off, as on first join.
+      wantRef.current = { mic: false, cam: false }
       void roomRef.current?.disconnect()
       roomRef.current = null
     }

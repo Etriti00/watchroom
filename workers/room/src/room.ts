@@ -544,8 +544,11 @@ export class Room extends DurableObject<Env> {
   private async sendCallToken(ws: WebSocket, a: Attachment): Promise<void> {
     const member = this.members.get(a.memberId!)
     if (!member || member.banned) return
+    const epoch = this.meta?.callEpoch ?? 0
     const room = await this.lkRoomName()
     const token = await mintLiveKitToken(this.env, room, member.id, member.name, this.isHost(a))
+    // The call moved while signing: this token names the old room, and the move sends a new one.
+    if ((this.meta?.callEpoch ?? 0) !== epoch) return
     this.send(ws, { t: 'lk', url: this.env.LIVEKIT_URL!, token, room })
     log('info', 'lk.token')
   }
@@ -617,7 +620,6 @@ export class Room extends DurableObject<Env> {
 
   // ------------------------------------------------------------------ alarms and lifecycle
 
-  /** Arm the single alarm for the earliest deadline. `closing` is a socket being closed. */
   private async closeOldCall(room: string): Promise<void> {
     try {
       await closeCall(this.env, room)
@@ -639,6 +641,7 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put('meta', this.meta)
   }
 
+  /** Arm the single alarm for the earliest deadline. `closing` is a socket being closed. */
   private async armAlarm(closing?: WebSocket): Promise<void> {
     const now = Date.now()
     const due: number[] = []
