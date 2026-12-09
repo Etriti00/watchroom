@@ -14,8 +14,21 @@ import {
   type Settings,
   type SyncStatus,
 } from '@watchroom/protocol'
-import { applyControl, computeLead, initialState, p95, waitDecision } from '@watchroom/sync-core'
-import { liveKitConfigured, mintLiveKitToken, type LiveKitEnv } from './livekit.js'
+import {
+  applyControl,
+  computeLead,
+  initialState,
+  isStalled,
+  p95,
+  waitDecision,
+} from '@watchroom/sync-core'
+import {
+  liveKitConfigured,
+  mintLiveKitToken,
+  removeFromCall,
+  setCallRole,
+  type LiveKitEnv,
+} from './livekit.js'
 import { Bucket, log, randomId, safeEqual, sha256 } from './util.js'
 
 export interface Env extends LiveKitEnv {
@@ -32,6 +45,8 @@ interface Meta {
   claimHash: string | null
   claimDeadline: number | null
   hostMemberId: string | null
+  /** When the host's last connection closed; host passes on only after the grace period. */
+  hostAwaySince?: number | null
   settings: Settings
 }
 
@@ -46,6 +61,8 @@ interface StoredMember {
 interface PlaybackRecord extends PlaybackState {
   autoPaused: boolean
   waitSince: number | null
+  /** Players the room stopped waiting for until they report ready again. */
+  excused: string[]
 }
 
 /** Per socket state, serialized so it survives hibernation (kept under 2 KB). */
@@ -85,7 +102,12 @@ const RATES: Record<ClientMessage['t'] | 'all', [number, number]> = {
 
 export class Room extends DurableObject<Env> {
   private meta: Meta | null = null
-  private playback: PlaybackRecord = { ...initialState(), autoPaused: false, waitSince: null }
+  private playback: PlaybackRecord = {
+    ...initialState(),
+    autoPaused: false,
+    waitSince: null,
+    excused: [],
+  }
   private members = new Map<string, StoredMember>()
   private chat: ChatMessage[] = []
   private voice = new Map<string, { mic: boolean; cam: boolean }>()
@@ -99,7 +121,7 @@ export class Room extends DurableObject<Env> {
     void ctx.blockConcurrencyWhile(async () => {
       this.meta = (await ctx.storage.get<Meta>('meta')) ?? null
       const pb = await ctx.storage.get<PlaybackRecord>('playback')
-      if (pb) this.playback = pb
+      if (pb) this.playback = { ...pb, excused: pb.excused ?? [] }
       const ms = (await ctx.storage.get<StoredMember[]>('members')) ?? []
       for (const m of ms) this.members.set(m.id, m)
       this.chat = (await ctx.storage.get<ChatMessage[]>('chat')) ?? []
@@ -222,7 +244,7 @@ export class Room extends DurableObject<Env> {
         return this.onLiveKit(ws, a)
       case 'skip':
         if (!this.isHost(a)) return this.forbidden(ws)
-        return this.resumeFromWait('user')
+        return this.resumeFromWait('user', this.stalledPlayerIds())
     }
   }
 
@@ -242,6 +264,10 @@ export class Room extends DurableObject<Env> {
     // The closing socket may still be listed; ignore it when counting.
     const stillOnline = this.socketsOf(memberId).some((s) => s !== ws)
     if (!stillOnline) {
+      if (this.meta && this.meta.hostMemberId === memberId) {
+        this.meta.hostAwaySince = Date.now()
+        await this.ctx.storage.put('meta', this.meta)
+      }
       this.broadcastMember(memberId, 'leave', ws)
       this.evaluateWait()
     } else {
@@ -293,6 +319,7 @@ export class Room extends DurableObject<Env> {
       meta.claimDeadline = null
     }
     if (meta.hostMemberId === null && meta.claimHash === null) meta.hostMemberId = member.id
+    if (meta.hostMemberId === member.id) meta.hostAwaySince = null
     meta.lastActivityAt = Date.now()
     a.memberId = member.id
     a.role = msg.client.role
@@ -359,7 +386,10 @@ export class Room extends DurableObject<Env> {
       })
       return
     }
-    this.playback = { ...next, autoPaused: false, waitSince: null }
+    // Someone chose to play: stop waiting for whoever is stuck right now. A new title starts fresh.
+    const excused =
+      msg.a === 'load' ? [] : msg.a === 'play' ? this.stalledPlayerIds() : this.playback.excused
+    this.playback = { ...next, autoPaused: false, waitSince: null, excused }
     meta.lastActivityAt = Date.now()
     await this.ctx.storage.put('playback', this.playback)
     this.broadcast({
@@ -376,6 +406,13 @@ export class Room extends DurableObject<Env> {
     if (a.role !== 'player') return
     if (msg.s !== a.status) a.statusSince = Date.now()
     a.status = msg.s
+    if (!isStalled(msg.s) && this.playback.excused.includes(a.memberId!)) {
+      this.playback = {
+        ...this.playback,
+        excused: this.playback.excused.filter((x) => x !== a.memberId),
+      }
+      void this.ctx.storage.put('playback', this.playback)
+    }
     a.sync = msg.sync
     a.drift = msg.d ?? null
     if (msg.rtt !== undefined) {
@@ -424,6 +461,10 @@ export class Room extends DurableObject<Env> {
     await this.persistMembers()
     for (const s of this.socketsOf(target)) this.closeWs(s, CLOSE.kicked, 'removed')
     log('info', 'kick')
+    // Also drop them from voice and video. A failure is logged inside; the ban itself already holds.
+    if (liveKitConfigured(this.env)) {
+      await removeFromCall(this.env, await this.lkRoomName(), target).catch(() => undefined)
+    }
   }
 
   private async onHostTransfer(ws: WebSocket, a: Attachment, to: string) {
@@ -438,8 +479,8 @@ export class Room extends DurableObject<Env> {
       return
     }
     const member = this.members.get(a.memberId!)!
-    const room = `wr-${(await sha256(this.ctx.id.toString())).slice(0, 16)}`
-    const token = await mintLiveKitToken(this.env, room, member.id, member.name)
+    const room = await this.lkRoomName()
+    const token = await mintLiveKitToken(this.env, room, member.id, member.name, this.isHost(a))
     this.send(ws, { t: 'lk', url: this.env.LIVEKIT_URL!, token, room })
     log('info', 'lk.token')
   }
@@ -460,10 +501,11 @@ export class Room extends DurableObject<Env> {
       waitForBuffering: meta.settings.waitForBuffering,
       now,
       waitSince: this.playback.waitSince,
+      excused: this.playback.excused,
       members: players.map((p) => ({ id: p.memberId!, status: p.status, since: p.statusSince })),
     })
     if (d.kind === 'pause') void this.autoPause(d.waitingFor)
-    else if (d.kind === 'resume') void this.resumeFromWait('auto')
+    else if (d.kind === 'resume') void this.resumeFromWait('auto', d.excuse)
     else if (d.kind === 'update' && d.waitingFor.join() !== this.playback.waitingFor.join()) {
       this.playback.waitingFor = d.waitingFor
       this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_wait' })
@@ -478,18 +520,25 @@ export class Room extends DurableObject<Env> {
   private async autoPause(waitingFor: string[]) {
     const next = applyControl(this.playback, { a: 'pause' }, Date.now() + this.currentLead())
     if (!next) return
-    this.playback = { ...next, waitingFor, autoPaused: true, waitSince: Date.now() }
+    this.playback = {
+      ...next,
+      waitingFor,
+      autoPaused: true,
+      waitSince: Date.now(),
+      excused: this.playback.excused,
+    }
     await this.ctx.storage.put('playback', this.playback)
     this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_wait' })
     log('info', 'wait.start', { count: waitingFor.length })
   }
 
-  private async resumeFromWait(by: 'auto' | 'user') {
+  private async resumeFromWait(by: 'auto' | 'user', excuse: string[]) {
     if (!this.playback.autoPaused) return
     const next = applyControl(this.playback, { a: 'play' }, Date.now() + this.currentLead() + 300)
+    const excused = [...new Set([...this.playback.excused, ...excuse])]
     this.playback = next
-      ? { ...next, autoPaused: false, waitSince: null, waitingFor: [] }
-      : { ...this.playback, autoPaused: false, waitSince: null, waitingFor: [] }
+      ? { ...next, autoPaused: false, waitSince: null, waitingFor: [], excused }
+      : { ...this.playback, autoPaused: false, waitSince: null, waitingFor: [], excused }
     await this.ctx.storage.put('playback', this.playback)
     this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_resume' })
     log('info', 'wait.end', { by })
@@ -509,7 +558,8 @@ export class Room extends DurableObject<Env> {
       return id !== null && id !== undefined && id !== host
     })
     if (host && othersOnline && !sockets.some((s) => this.att(s)?.memberId === host)) {
-      due.push(now + Number(this.env.HOST_GRACE_MS ?? 30_000))
+      // Measured from when the host left, not from now: reconnects by others must not reset it.
+      due.push((this.meta?.hostAwaySince ?? now) + this.hostGraceMs())
     }
     for (const s of sockets) {
       const a = this.att(s)
@@ -541,8 +591,18 @@ export class Room extends DurableObject<Env> {
       return this.destroy()
     }
     if (meta.hostMemberId && this.socketsOf(meta.hostMemberId).length === 0) {
-      const next = [...this.onlineMemberIds()][0]
-      if (next) await this.setHost(next, 'left')
+      // Other deadlines (such as a hello timeout) also fire this alarm: only pass the host on
+      // once the host has really been away for the whole grace period.
+      if (meta.hostAwaySince == null) {
+        meta.hostAwaySince = now
+        await this.ctx.storage.put('meta', meta)
+      } else if (now >= meta.hostAwaySince + this.hostGraceMs()) {
+        const next = [...this.onlineMemberIds()][0]
+        if (next) {
+          meta.hostAwaySince = null
+          await this.setHost(next, 'left')
+        }
+      }
     }
     await this.armAlarm()
   }
@@ -557,10 +617,27 @@ export class Room extends DurableObject<Env> {
   }
 
   private async setHost(memberId: string, reason: 'transfer' | 'left') {
+    const previous = this.meta!.hostMemberId
     this.meta!.hostMemberId = memberId
     await this.ctx.storage.put('meta', this.meta)
     this.broadcast({ t: 'host', member: memberId, reason })
     log('info', 'host.changed', { reason })
+    // Screen share permission follows the host role in the call. Failures are logged inside.
+    if (liveKitConfigured(this.env)) {
+      const room = await this.lkRoomName()
+      if (previous && previous !== memberId)
+        await setCallRole(this.env, room, previous, false).catch(() => undefined)
+      await setCallRole(this.env, room, memberId, true).catch(() => undefined)
+    }
+  }
+
+  private hostGraceMs(): number {
+    return Number(this.env.HOST_GRACE_MS ?? 30_000)
+  }
+
+  /** LiveKit room name, derived from the Durable Object id so it never reveals the room id. */
+  private async lkRoomName(): Promise<string> {
+    return `wr-${(await sha256(this.ctx.id.toString())).slice(0, 16)}`
   }
 
   // ------------------------------------------------------------------ helpers
@@ -591,8 +668,20 @@ export class Room extends DurableObject<Env> {
     return computeLead(oneWay)
   }
 
+  private stalledPlayerIds(): string[] {
+    const ids = this.ctx
+      .getWebSockets()
+      .map((s) => this.att(s))
+      .filter(
+        (x): x is Attachment =>
+          !!x && x.role === 'player' && x.memberId !== null && isStalled(x.status),
+      )
+      .map((x) => x.memberId!)
+    return [...new Set(ids)]
+  }
+
   private publicState(): PlaybackState {
-    const { autoPaused: _a, waitSince: _w, ...state } = this.playback
+    const { autoPaused: _a, waitSince: _w, excused: _e, ...state } = this.playback
     return state
   }
 

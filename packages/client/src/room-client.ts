@@ -212,7 +212,7 @@ export class RoomClient {
           this.opts.onToken?.(msg.token)
         }
         // Seed the clock from the welcome so the room renders sensibly before the burst finishes.
-        if (!this.clock.ready) this.clock.addSample(this.now(), msg.serverNow, this.now())
+        this.clock.seed(msg.serverNow, this.now())
         this.set({
           phase: 'syncing',
           me: msg.memberId,

@@ -111,6 +111,27 @@ describe('ClockEstimator', () => {
     c.update()
     expect(c.offset).toBe(before)
   })
+  it('replaces the welcome seed with the first real burst on a slow network', () => {
+    // Regression: the seed used to be a zero RTT sample that outranked every real one.
+    const trueOffset = 5000
+    const oneWay = 50
+    const c = new ClockEstimator()
+    c.seed(1000 + trueOffset, 1000 + oneWay) // the welcome arrives one way late
+    let t = 2000
+    for (let i = 0; i < 8; i++) {
+      c.addSample(t, t + trueOffset + oneWay, t + 2 * oneWay)
+      t += 60
+    }
+    c.update()
+    expect(Math.abs(c.offset - trueOffset)).toBeLessThan(2)
+    expect(c.rtt).toBe(2 * oneWay)
+  })
+  it('reports the 95th percentile round trip, not the minimum', () => {
+    const c = new ClockEstimator()
+    const rtts = [40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 180]
+    rtts.forEach((rtt, i) => c.addSample(i * 60, i * 60 + rtt / 2, i * 60 + rtt))
+    expect(c.rtt).toBe(180)
+  })
 })
 
 describe('DriftController', () => {
@@ -156,6 +177,7 @@ describe('waitDecision', () => {
     waitForBuffering: true,
     now: 10_000,
     waitSince: null,
+    excused: [] as string[],
   }
   it('absorbs stalls shorter than the grace period', () => {
     const d = waitDecision({ ...base, members: [{ id: 'a', status: 'buffering', since: 7_100 }] })
@@ -188,6 +210,26 @@ describe('waitDecision', () => {
       waitSince: 5000,
       members: [{ id: 'a', status: 'buffering', since: 5000 }],
     })
-    expect(d.kind).toBe('resume')
+    expect(d).toEqual({ kind: 'resume', excuse: ['a'] })
+  })
+  it('does not pause again for a member it gave up on', () => {
+    // Regression: after a timeout or skip the 1 s re-check used to pause the room again.
+    const d = waitDecision({
+      ...base,
+      excused: ['a'],
+      members: [{ id: 'a', status: 'buffering', since: 1_000 }],
+    })
+    expect(d.kind).toBe('none')
+  })
+  it('still waits for others while one member is excused', () => {
+    const d = waitDecision({
+      ...base,
+      excused: ['a'],
+      members: [
+        { id: 'a', status: 'ad', since: 9_000 },
+        { id: 'b', status: 'buffering', since: 1_000 },
+      ],
+    })
+    expect(d).toEqual({ kind: 'pause', waitingFor: ['b'] })
   })
 })

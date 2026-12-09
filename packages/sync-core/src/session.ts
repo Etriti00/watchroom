@@ -222,10 +222,12 @@ export class SyncSession {
         : 'ready'
     const drift = Math.round(this.drift.smoothed)
     const sync = classifySync(drift, this.drift.isCorrecting)
-    const key = `${status}|${sync}|${Math.round(drift / 100)}`
+    const rtt = Math.round(this.ports.clock().rtt)
+    // Round trip changes of 25 ms or more are reported too: the server sizes the lead from them.
+    const key = `${status}|${sync}|${Math.round(drift / 100)}|${Math.round(rtt / 25)}`
     if (!force && key === this.lastReported) return
     this.lastReported = key
-    this.ports.sendStatus(status, sync, drift, Math.round(this.ports.clock().rtt))
+    this.ports.sendStatus(status, sync, drift, rtt)
   }
 
   dispose(): void {

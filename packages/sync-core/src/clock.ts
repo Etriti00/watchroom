@@ -12,6 +12,8 @@ export class ClockEstimator {
   private samples: ClockSample[] = []
   private current: number | null = null
   private pendingStep: number | null = null
+  /** True while the offset is only the welcome seed, which ignores network delay. */
+  private provisional = false
   private readonly windowSize = 16
 
   /** `c0` local send time, `s` server time at handling, `c1` local receive time. */
@@ -21,12 +23,23 @@ export class ClockEstimator {
     if (this.samples.length > this.windowSize) this.samples.shift()
   }
 
+  /**
+   * Provisional offset from a single server timestamp (the welcome), so the room renders
+   * sensibly before the first burst. It is never a sample: the first real estimate replaces it.
+   */
+  seed(serverNow: number, localNow: number): void {
+    if (this.current !== null) return
+    this.current = serverNow - localNow
+    this.provisional = true
+  }
+
   /** Recompute from the burst or window. Call after a burst or each steady state sample. */
   update(): void {
     const est = this.estimate()
     if (est === null) return
-    if (this.current === null) {
+    if (this.current === null || this.provisional) {
       this.current = est
+      this.provisional = false
       return
     }
     const diff = est - this.current
@@ -46,6 +59,7 @@ export class ClockEstimator {
     this.samples = []
     this.current = null
     this.pendingStep = null
+    this.provisional = false
   }
 
   get ready(): boolean {
@@ -56,9 +70,11 @@ export class ClockEstimator {
     return this.current ?? 0
   }
 
+  /** 95th percentile round trip over the window: what scheduling lead has to cover. */
   get rtt(): number {
     if (this.samples.length === 0) return 0
-    return Math.min(...this.samples.map((s) => s.rtt))
+    const sorted = this.samples.map((s) => s.rtt).sort((a, b) => a - b)
+    return sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)] ?? 0
   }
 
   private estimate(): number | null {

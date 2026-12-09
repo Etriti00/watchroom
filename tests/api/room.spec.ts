@@ -265,3 +265,121 @@ test.describe('WebSocket', () => {
     guest.close()
   })
 })
+
+test.describe('review round 1 regressions', () => {
+  test('host handover is not postponed by other members reconnecting', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    host.close()
+    // Someone else keeps reconnecting; the 2 s grace must still run from when the host left.
+    const churn = (async () => {
+      for (let i = 0; i < 6; i++) {
+        const c = new TestClient(roomId)
+        await c.hello(`Churn ${i}`)
+        c.close()
+        await new Promise((r) => setTimeout(r, 500))
+      }
+    })()
+    const started = Date.now()
+    const h = await guest.next('host', () => true, 6000)
+    expect(h).toMatchObject({ member: gw.memberId, reason: 'left' })
+    expect(Date.now() - started).toBeLessThan(4500)
+    await churn
+    guest.close()
+  })
+
+  test('a host who returns within the grace period stays host', async () => {
+    const { roomId, host, welcome } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    host.close()
+    await new Promise((r) => setTimeout(r, 800))
+    const back = new TestClient(roomId)
+    const w = await back.hello('Host', { token: welcome.token })
+    expect(w.host).toBe(welcome.memberId)
+    await expect(guest.next('host', () => true, 3500)).rejects.toThrow(/timeout/)
+    back.close()
+    guest.close()
+  })
+
+  test('after skip waiting the room does not pause again for the same viewer', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
+    await guest.next('state', (s) => s.cause === 'load')
+    host.send({ t: 'ctl', id: 'p', a: 'play', br: 1 })
+    await guest.next('state', (s) => s.state.playing)
+    guest.send({ t: 'status', s: 'ad', sync: 'behind' })
+    await host.next('state', (s) => s.cause === 'auto_wait', 5000)
+    host.send({ t: 'skip' })
+    const resumed = await host.next('state', (s) => s.cause === 'auto_resume', 5000)
+    expect(resumed.state.playing).toBe(true)
+    // Still in the ad: the 1 s re-check used to pause everyone again.
+    await expect(host.next('state', (s) => s.cause === 'auto_wait', 3000)).rejects.toThrow(
+      /timeout/,
+    )
+    // Once the viewer recovers and stalls again later, the room waits for them again.
+    guest.send({ t: 'status', s: 'ready', sync: 'in_sync' })
+    guest.send({ t: 'status', s: 'ad', sync: 'behind' })
+    await host.next('state', (s) => s.cause === 'auto_wait', 5000)
+    host.close()
+    guest.close()
+  })
+})
+
+test.describe('voice and video permissions', () => {
+  const grants = (token: string) =>
+    (
+      JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as {
+        video: { canPublishSources?: string[] }
+      }
+    ).video
+
+  test('only the host may publish a screen share', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    host.send({ t: 'lk' })
+    guest.send({ t: 'lk' })
+    const h = await host.next('lk')
+    const g = await guest.next('lk')
+    expect(grants(h.token).canPublishSources).toEqual([
+      'camera',
+      'microphone',
+      'screen_share',
+      'screen_share_audio',
+    ])
+    expect(grants(g.token).canPublishSources).toEqual(['camera', 'microphone'])
+    host.close()
+    guest.close()
+  })
+
+  test('a removed member is disconnected from the call', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    guest.send({ t: 'lk' })
+    const { url, token } = await guest.next('lk')
+    // Join the call's signal channel the way a browser does; media is not needed to be a participant.
+    const signal = new WebSocket(
+      `${url}/rtc?access_token=${token}&protocol=15&sdk=js&version=2.26.2&auto_subscribe=1`,
+    )
+    const closed = new Promise<void>((r) =>
+      signal.addEventListener('close', () => r(), { once: true }),
+    )
+    await new Promise<void>((resolve, reject) => {
+      signal.addEventListener('message', () => resolve(), { once: true })
+      signal.addEventListener('error', () => reject(new Error('signal connection failed')), {
+        once: true,
+      })
+    })
+    host.send({ t: 'kick', member: gw.memberId })
+    await Promise.race([
+      closed,
+      new Promise((_, reject) => setTimeout(() => reject(new Error('still in the call')), 5000)),
+    ])
+    host.close()
+  })
+})

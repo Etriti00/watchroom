@@ -51,13 +51,18 @@ export function useCall(client: RoomClient, enabled: boolean) {
   const refresh = useCallback(() => {
     const room = roomRef.current
     if (!room) return
-    const all: Participant[] = [room.localParticipant, ...room.remoteParticipants.values()]
+    // Only people who are in the party right now appear; a removed member's media is ignored
+    // even if the call server has not dropped them yet. Only the host's screen share is shown.
+    const snap = client.getSnapshot()
+    const present = new Set(snap.members.map((x) => x.id))
+    const remotes = [...room.remoteParticipants.values()].filter((p) => present.has(p.identity))
+    const all: Participant[] = [room.localParticipant, ...remotes]
     let screen: CallState['screen'] = null
     const tiles: CallTile[] = all.map((p) => {
       const camPub = p.getTrackPublication(Track.Source.Camera)
       const micPub = p.getTrackPublication(Track.Source.Microphone)
       const ss = p.getTrackPublication(Track.Source.ScreenShare)
-      if (ss?.track && !ss.isMuted && !p.isLocal) {
+      if (ss?.track && !ss.isMuted && !p.isLocal && p.identity === snap.host) {
         const ssAudio = p.getTrackPublication(Track.Source.ScreenShareAudio)
         screen = {
           identity: p.identity,
@@ -81,9 +86,12 @@ export function useCall(client: RoomClient, enabled: boolean) {
       mic: lp.isMicrophoneEnabled,
       cam: lp.isCameraEnabled,
       sharing: lp.isScreenShareEnabled,
-      someoneSpeaking: [...room.remoteParticipants.values()].some((p) => p.isSpeaking),
+      someoneSpeaking: remotes.some((p) => p.isSpeaking),
     }))
-  }, [])
+  }, [client])
+
+  // Membership and host changes decide which call media is shown.
+  useEffect(() => client.subscribe(refresh), [client, refresh])
 
   useEffect(() => {
     if (!enabled) {
@@ -109,8 +117,13 @@ export function useCall(client: RoomClient, enabled: boolean) {
       ] as const
       for (const ev of events) room.on(ev, refresh)
       // Voices play through hidden audio elements; screen share audio is attached by the stage.
-      room.on(RoomEvent.TrackSubscribed, (track) => {
-        if (track.kind === Track.Kind.Audio && track.source === Track.Source.Microphone) {
+      room.on(RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+        const present = client.getSnapshot().members.some((x) => x.id === participant.identity)
+        if (
+          present &&
+          track.kind === Track.Kind.Audio &&
+          track.source === Track.Source.Microphone
+        ) {
           const el = track.attach()
           el.hidden = true
           document.body.appendChild(el)
