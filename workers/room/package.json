@@ -1,0 +1,22 @@
+{
+  "name": "@watchroom/room",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "tsc -p .",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@watchroom/protocol": "workspace:*",
+    "@watchroom/sync-core": "workspace:*",
+    "hono": "^5.0.0",
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261207.1",
+    "wrangler": "^4.171.1"
+  }
+}

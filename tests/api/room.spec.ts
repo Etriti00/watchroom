@@ -1,0 +1,265 @@
+import { expect, test } from '@playwright/test'
+import { API, TestClient, createRoom } from '../fixtures/wsclient'
+
+const media = {
+  mediaId: 'url:0123456789abcdef',
+  title: 'Test clip',
+  source: { kind: 'url', url: 'https://example.com/clip.mp4' },
+}
+
+async function hostedRoom() {
+  const { json } = await createRoom()
+  const host = new TestClient(json.roomId)
+  const welcome = await host.hello('Host', { claim: json.claimToken })
+  return { roomId: json.roomId, host, welcome }
+}
+
+test.describe('HTTP', () => {
+  test('creating a room returns 201 with a location and claim token', async () => {
+    const { res, json } = await createRoom({ mode: 'broadcast' })
+    expect(res.status).toBe(201)
+    expect(res.headers.get('location')).toBe(`/v1/rooms/${json.roomId}`)
+    expect(json.roomId).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    expect(res.headers.get('x-request-id')).toBeTruthy()
+  })
+
+  test('room info is available and unknown rooms are 404 problem details', async () => {
+    const { json } = await createRoom()
+    const ok = await fetch(`${API}/v1/rooms/${json.roomId}`)
+    expect(ok.status).toBe(200)
+    expect(await ok.json()).toMatchObject({ roomId: json.roomId, mode: 'broadcast', locked: false })
+    for (const id of ['AAAAAAAAAAAAAAAAAAAAAA', 'bad id', '../../etc']) {
+      const res = await fetch(`${API}/v1/rooms/${encodeURIComponent(id)}`)
+      expect(res.status).toBe(404)
+      expect(res.headers.get('content-type')).toContain('application/problem+json')
+    }
+  })
+
+  test('invalid creation bodies are rejected', async () => {
+    const res = await fetch(`${API}/v1/rooms`, { method: 'POST', body: '{"mode":"nope"}' })
+    expect(res.status).toBe(422)
+    const bad = await fetch(`${API}/v1/rooms`, { method: 'POST', body: '{not json' })
+    expect(bad.status).toBe(400)
+  })
+
+  test('health endpoints respond', async () => {
+    expect((await fetch(`${API}/health/live`)).status).toBe(200)
+    expect((await fetch(`${API}/health/ready`)).status).toBe(200)
+  })
+})
+
+test.describe('WebSocket', () => {
+  test('claiming host, joining, and receiving tokens', async () => {
+    const { roomId, host, welcome } = await hostedRoom()
+    expect(welcome.host).toBe(welcome.memberId)
+    expect(welcome.token).toMatch(/^[A-Za-z0-9_-]{22}$/)
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    expect(gw.host).toBe(welcome.memberId)
+    const joined = await host.next('member', (m) => m.op === 'join')
+    expect(joined.member.name).toBe('Guest')
+    host.close()
+    guest.close()
+  })
+
+  test('rejects foreign origins', async () => {
+    const { json } = await createRoom()
+    const evil = new TestClient(json.roomId, 'https://evil.example')
+    await expect(evil.open()).rejects.toThrow()
+  })
+
+  test('closes sockets that never say hello', async () => {
+    const { json } = await createRoom()
+    const c = new TestClient(json.roomId)
+    await c.open()
+    // The server reports the timeout and starts the close handshake (4408). Local workerd does
+    // not finish the TCP teardown for closes started from an alarm, so assert the handshake began.
+    const err = await c.next('error', (e) => e.ref === 'hello', 8000)
+    expect(err.code).toBe('bad_message')
+    await expect.poll(() => c.closed?.code ?? c.ws.readyState, { timeout: 3000 }).not.toBe(WebSocket.OPEN)
+  })
+
+  test('unsupported protocol versions are refused', async () => {
+    const { json } = await createRoom()
+    const c = new TestClient(json.roomId)
+    await c.open()
+    c.send({ t: 'hello', pv: [9, 9], client: { kind: 'web', ver: 'x', role: 'ui' }, name: 'Old' })
+    expect(await c.waitClose()).toBe(4400)
+  })
+
+  test('invalid tokens are refused', async () => {
+    const { json } = await createRoom()
+    const c = new TestClient(json.roomId)
+    await c.open()
+    c.send({
+      t: 'hello',
+      pv: [1, 1],
+      client: { kind: 'web', ver: 'x', role: 'ui' },
+      name: 'X',
+      token: 'A'.repeat(22),
+    })
+    expect(await c.waitClose()).toBe(4401)
+  })
+
+  test('ping returns server time within the round trip', async () => {
+    const { host } = await hostedRoom()
+    const c = Date.now()
+    host.send({ t: 'ping', i: 1, c })
+    const pong = await host.next('pong')
+    expect(pong.c).toBe(c)
+    expect(pong.s).toBeGreaterThanOrEqual(c - 5)
+    expect(pong.s).toBeLessThanOrEqual(Date.now() + 5)
+    host.close()
+  })
+
+  test('controls are scheduled in the future and reach everyone with increasing revisions', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    host.send({ t: 'ctl', id: 'c1', a: 'load', m: media, br: 0 })
+    const loaded = await guest.next('state', (s) => s.cause === 'load')
+    expect(loaded.state.mediaId).toBe(media.mediaId)
+    const before = Date.now()
+    guest.send({ t: 'ctl', id: 'c2', a: 'play', br: loaded.state.revision })
+    const played = await host.next('state', (s) => s.state.playing)
+    expect(played.state.revision).toBe(loaded.state.revision + 1)
+    expect(played.state.serverTimeAtPosition).toBeGreaterThanOrEqual(before + 100)
+    expect(played.state.serverTimeAtPosition).toBeLessThan(before + 700)
+    const ack = await guest.next('state', (s) => s.ack === 'c2')
+    expect(ack.state.revision).toBe(played.state.revision)
+    host.close()
+    guest.close()
+  })
+
+  test('pausing while paused is an acknowledged no op', async () => {
+    const { host } = await hostedRoom()
+    host.send({ t: 'ctl', id: 'p', a: 'pause', br: 0 })
+    const ack = await host.next('state', (s) => s.ack === 'p')
+    expect(ack.state.revision).toBe(0)
+    host.close()
+  })
+
+  test('host only mode blocks guest controls and settings', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    guest.send({ t: 'settings', patch: { controlMode: 'host' } })
+    expect((await guest.next('error')).code).toBe('forbidden')
+    host.send({ t: 'settings', patch: { controlMode: 'host' } })
+    await guest.next('settings', (s) => s.settings.controlMode === 'host')
+    guest.send({ t: 'ctl', id: 'g', a: 'load', m: media, br: 0 })
+    const err = await guest.next('error')
+    expect(err).toMatchObject({ code: 'forbidden', ref: 'g' })
+    host.close()
+    guest.close()
+  })
+
+  test('chat is delivered verbatim as text and limited in rate', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    const payload = '<img src=x onerror=alert(1)>'
+    guest.send({ t: 'chat', cid: '1', text: payload })
+    expect((await host.next('chat')).msg.text).toBe(payload)
+    for (let i = 0; i < 8; i++) guest.send({ t: 'chat', cid: `f${i}`, text: 'spam' })
+    expect(
+      (await guest.next('error', (e) => e.code === 'rate_limited')).retryAfterMs,
+    ).toBeGreaterThan(0)
+    host.close()
+    guest.close()
+  })
+
+  test('unknown message types and reactions outside the allowlist are rejected', async () => {
+    const { host } = await hostedRoom()
+    host.send({ t: 'react', e: '💩' })
+    expect((await host.next('error')).code).toBe('bad_message')
+    host.send({ t: 'nope' })
+    expect((await host.next('error')).code).toBe('bad_message')
+    host.close()
+  })
+
+  test('kicked members are disconnected and cannot rejoin with their token', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    host.send({ t: 'kick', member: gw.memberId })
+    expect(await guest.waitClose()).toBe(4403)
+    const again = new TestClient(roomId)
+    await again.open()
+    again.send({
+      t: 'hello',
+      pv: [1, 1],
+      client: { kind: 'web', ver: 'x', role: 'ui' },
+      name: 'G',
+      token: gw.token,
+    })
+    expect(await again.waitClose()).toBe(4403)
+    host.close()
+  })
+
+  test('locked rooms refuse new members but admit returning ones', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    host.send({ t: 'settings', patch: { locked: true } })
+    await guest.next('settings')
+    guest.close()
+    const stranger = new TestClient(roomId)
+    await stranger.open()
+    stranger.send({
+      t: 'hello',
+      pv: [1, 1],
+      client: { kind: 'web', ver: 'x', role: 'ui' },
+      name: 'S',
+    })
+    expect(await stranger.waitClose()).toBe(4423)
+    const back = new TestClient(roomId)
+    const bw = await back.hello('Guest', { token: gw.token })
+    expect(bw.memberId).toBe(gw.memberId)
+    host.close()
+    back.close()
+  })
+
+  test('reconnecting with a token restores membership and state', async () => {
+    const { roomId, host, welcome } = await hostedRoom()
+    host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
+    await host.next('state')
+    host.close()
+    const again = new TestClient(roomId)
+    const w = await again.hello('Host', { token: welcome.token })
+    expect(w.memberId).toBe(welcome.memberId)
+    expect(w.host).toBe(welcome.memberId)
+    expect(w.state.mediaId).toBe(media.mediaId)
+    again.close()
+  })
+
+  test('host transfers to another member when the host leaves', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    host.close()
+    // HOST_GRACE_MS is 2 s in the local test environment.
+    const h = await guest.next('host', () => true, 10_000)
+    expect(h).toMatchObject({ member: gw.memberId, reason: 'left' })
+    guest.close()
+  })
+
+  test('a long stall pauses the room and resumes when the member recovers', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
+    await guest.next('state', (s) => s.cause === 'load')
+    host.send({ t: 'ctl', id: 'p', a: 'play', br: 1 })
+    await guest.next('state', (s) => s.state.playing)
+    guest.send({ t: 'status', s: 'buffering', sync: 'behind' })
+    const wait = await host.next('state', (s) => s.cause === 'auto_wait', 8000)
+    expect(wait.state.playing).toBe(false)
+    expect(wait.state.waitingFor).toEqual([gw.memberId])
+    guest.send({ t: 'status', s: 'ready', sync: 'in_sync' })
+    const resume = await host.next('state', (s) => s.cause === 'auto_resume', 5000)
+    expect(resume.state.playing).toBe(true)
+    host.close()
+    guest.close()
+  })
+})

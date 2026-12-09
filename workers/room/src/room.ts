@@ -1,0 +1,699 @@
+import { DurableObject } from 'cloudflare:workers'
+import {
+  CLOSE,
+  LIMITS,
+  PROTOCOL_VERSION,
+  parseClientFrame,
+  type ChatMessage,
+  type ClientMessage,
+  type Member,
+  type PlaybackState,
+  type PlayerStatus,
+  type RoomInfo,
+  type ServerMessage,
+  type Settings,
+  type SyncStatus,
+} from '@watchroom/protocol'
+import { applyControl, computeLead, initialState, p95, waitDecision } from '@watchroom/sync-core'
+import { liveKitConfigured, mintLiveKitToken, type LiveKitEnv } from './livekit.js'
+import { Bucket, log, randomId, safeEqual, sha256 } from './util.js'
+
+export interface Env extends LiveKitEnv {
+  ROOM: DurableObjectNamespace<Room>
+  CREATE_CODE?: string
+  HOST_GRACE_MS?: string
+  IDLE_EXPIRY_MS?: string
+}
+
+interface Meta {
+  schemaVersion: 1
+  createdAt: number
+  lastActivityAt: number
+  claimHash: string | null
+  claimDeadline: number | null
+  hostMemberId: string | null
+  settings: Settings
+}
+
+interface StoredMember {
+  id: string
+  name: string
+  tokenHash: string
+  joinedAt: number
+  banned: boolean
+}
+
+interface PlaybackRecord extends PlaybackState {
+  autoPaused: boolean
+  waitSince: number | null
+}
+
+/** Per socket state, serialized so it survives hibernation (kept under 2 KB). */
+interface Attachment {
+  connId: string
+  memberId: string | null
+  role: 'ui' | 'player'
+  status: PlayerStatus
+  statusSince: number
+  sync: SyncStatus
+  drift: number | null
+  rtt: number
+  away: boolean
+  openedAt: number
+}
+
+const UNCLAIMED_TTL_MS = 60_000
+const HELLO_TIMEOUT_MS = 5000
+
+/** Rate limits per connection: [per second, burst]. */
+const RATES: Record<ClientMessage['t'] | 'all', [number, number]> = {
+  all: [40, 80],
+  hello: [1, 2],
+  ping: [2, 12],
+  ctl: [5, 10],
+  status: [5, 10],
+  voice: [2, 5],
+  presence: [2, 5],
+  chat: [1, 5],
+  react: [3, 8],
+  settings: [1, 3],
+  kick: [1, 3],
+  host: [1, 3],
+  lk: [0.1, 3],
+  skip: [1, 3],
+}
+
+export class Room extends DurableObject<Env> {
+  private meta: Meta | null = null
+  private playback: PlaybackRecord = { ...initialState(), autoPaused: false, waitSince: null }
+  private members = new Map<string, StoredMember>()
+  private chat: ChatMessage[] = []
+  private voice = new Map<string, { mic: boolean; cam: boolean }>()
+  private buckets = new Map<string, Map<string, Bucket>>()
+  private rtts = new Map<string, number[]>()
+  private violations = new Map<string, number[]>()
+  private waitTimer: ReturnType<typeof setTimeout> | null = null
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    void ctx.blockConcurrencyWhile(async () => {
+      this.meta = (await ctx.storage.get<Meta>('meta')) ?? null
+      const pb = await ctx.storage.get<PlaybackRecord>('playback')
+      if (pb) this.playback = pb
+      const ms = (await ctx.storage.get<StoredMember[]>('members')) ?? []
+      for (const m of ms) this.members.set(m.id, m)
+      this.chat = (await ctx.storage.get<ChatMessage[]>('chat')) ?? []
+    })
+  }
+
+  // ------------------------------------------------------------------ RPC from the Worker
+
+  async init(claimHash: string, mode: Settings['mode']): Promise<void> {
+    if (this.meta) throw new Error('room already exists')
+    const now = Date.now()
+    this.meta = {
+      schemaVersion: 1,
+      createdAt: now,
+      lastActivityAt: now,
+      claimHash,
+      claimDeadline: now + UNCLAIMED_TTL_MS,
+      hostMemberId: null,
+      settings: { controlMode: 'everyone', locked: false, waitForBuffering: true, mode },
+    }
+    await this.ctx.storage.put('meta', this.meta)
+    await this.ctx.storage.setAlarm(now + UNCLAIMED_TTL_MS)
+  }
+
+  async info(): Promise<RoomInfo | null> {
+    if (!this.meta) return null
+    const host = this.meta.hostMemberId ? this.members.get(this.meta.hostMemberId) : undefined
+    return {
+      roomId: '',
+      mode: this.meta.settings.mode,
+      memberCount: this.onlineMemberIds().size,
+      locked: this.meta.settings.locked,
+      hostName: host?.name ?? null,
+    }
+  }
+
+  // ------------------------------------------------------------------ WebSocket
+
+  override async fetch(request: Request): Promise<Response> {
+    if (!this.meta) return new Response('not found', { status: 404 })
+    if (request.headers.get('Upgrade') !== 'websocket')
+      return new Response('upgrade required', { status: 426 })
+    const pair = new WebSocketPair()
+    const [client, server] = [pair[0], pair[1]]
+    this.ctx.acceptWebSocket(server)
+    const att: Attachment = {
+      connId: randomId(6),
+      memberId: null,
+      role: 'ui',
+      status: 'no_player',
+      statusSince: Date.now(),
+      sync: 'in_sync',
+      drift: null,
+      rtt: 0,
+      away: false,
+      openedAt: Date.now(),
+    }
+    server.serializeAttachment(att)
+    // The alarm enforces the hello deadline even if the object hibernates.
+    await this.armAlarm()
+    return new Response(null, { status: 101, webSocket: client })
+  }
+
+  override async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    const a = this.att(ws)
+    if (!a) return
+    if (typeof raw !== 'string' || raw.length > LIMITS.frameBytes) {
+      this.closeWs(ws, CLOSE.tooLarge, 'frame too large')
+      return
+    }
+    const msg = parseClientFrame(raw)
+    if (!msg) {
+      this.violation(ws, a)
+      this.send(ws, { t: 'error', code: 'bad_message', msg: 'Message not understood.' })
+      return
+    }
+    if (!this.allow(a.connId, 'all') || !this.allow(a.connId, msg.t)) {
+      this.violation(ws, a)
+      if (msg.t !== 'ping' && msg.t !== 'react' && msg.t !== 'status') {
+        this.send(ws, {
+          t: 'error',
+          code: 'rate_limited',
+          msg: 'You are sending messages too fast.',
+          retryAfterMs: 1000,
+        })
+      }
+      return
+    }
+    if (msg.t === 'hello') return this.onHello(ws, a, msg)
+    if (a.memberId === null) {
+      this.closeWs(ws, CLOSE.badHello, 'hello required')
+      return
+    }
+    switch (msg.t) {
+      case 'ping':
+        this.send(ws, { t: 'pong', i: msg.i, c: msg.c, s: Date.now() })
+        return
+      case 'ctl':
+        return this.onControl(ws, a, msg)
+      case 'status':
+        return this.onStatus(ws, a, msg)
+      case 'voice':
+        this.voice.set(a.memberId, { mic: msg.mic, cam: msg.cam })
+        return this.broadcastMember(a.memberId, 'update')
+      case 'presence':
+        a.away = msg.a === 'away'
+        ws.serializeAttachment(a)
+        return this.broadcastMember(a.memberId, 'update')
+      case 'chat':
+        return this.onChat(a, msg.text)
+      case 'react':
+        return this.broadcast({ t: 'react', from: a.memberId, e: msg.e, at: Date.now() })
+      case 'settings':
+        return this.onSettings(ws, a, msg.patch)
+      case 'kick':
+        return this.onKick(ws, a, msg.member)
+      case 'host':
+        return this.onHostTransfer(ws, a, msg.to)
+      case 'lk':
+        return this.onLiveKit(ws, a)
+      case 'skip':
+        if (!this.isHost(a)) return this.forbidden(ws)
+        return this.resumeFromWait('user')
+    }
+  }
+
+  override async webSocketClose(ws: WebSocket): Promise<void> {
+    await this.onDisconnect(ws)
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    await this.onDisconnect(ws)
+  }
+
+  private async onDisconnect(ws: WebSocket): Promise<void> {
+    const a = this.att(ws)
+    if (!a?.memberId) return
+    this.buckets.delete(a.connId)
+    const memberId = a.memberId
+    // The closing socket may still be listed; ignore it when counting.
+    const stillOnline = this.socketsOf(memberId).some((s) => s !== ws)
+    if (!stillOnline) {
+      this.broadcastMember(memberId, 'leave', ws)
+      this.evaluateWait()
+    } else {
+      this.broadcastMember(memberId, 'update', ws)
+    }
+    await this.armAlarm(ws)
+  }
+
+  // ------------------------------------------------------------------ handlers
+
+  private async onHello(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'hello' }>) {
+    const meta = this.meta
+    if (!meta) return this.closeWs(ws, CLOSE.notFound, 'room not found')
+    if (a.memberId !== null) return this.closeWs(ws, CLOSE.badHello, 'duplicate hello')
+    if (msg.pv[0] > PROTOCOL_VERSION || msg.pv[1] < PROTOCOL_VERSION) {
+      this.send(ws, {
+        t: 'error',
+        code: 'unsupported_version',
+        msg: 'Please update the app or extension.',
+      })
+      return this.closeWs(ws, CLOSE.badHello, 'unsupported version')
+    }
+    let member: StoredMember | undefined
+    let newToken: string | undefined
+    if (msg.token) {
+      const h = await sha256(msg.token)
+      member = [...this.members.values()].find((m) => safeEqual(m.tokenHash, h))
+      if (!member) return this.closeWs(ws, CLOSE.invalidToken, 'invalid token')
+      if (member.banned) return this.closeWs(ws, CLOSE.kicked, 'removed')
+    } else {
+      if (meta.settings.locked) return this.closeWs(ws, CLOSE.locked, 'locked')
+      if (this.onlineMemberIds().size >= LIMITS.maxMembers)
+        return this.closeWs(ws, CLOSE.full, 'full')
+      newToken = randomId(16)
+      member = {
+        id: randomId(8),
+        name: msg.name,
+        tokenHash: await sha256(newToken),
+        joinedAt: Date.now(),
+        banned: false,
+      }
+      this.members.set(member.id, member)
+    }
+    if (member.name !== msg.name) member.name = msg.name
+    // The first member presenting the creation claim becomes host.
+    if (msg.claim && meta.claimHash && safeEqual(meta.claimHash, await sha256(msg.claim))) {
+      meta.hostMemberId = member.id
+      meta.claimHash = null
+      meta.claimDeadline = null
+    }
+    if (meta.hostMemberId === null && meta.claimHash === null) meta.hostMemberId = member.id
+    meta.lastActivityAt = Date.now()
+    a.memberId = member.id
+    a.role = msg.client.role
+    a.status = a.role === 'player' ? 'ready' : 'no_player'
+    ws.serializeAttachment(a)
+    await this.persistMembers()
+    await this.ctx.storage.put('meta', meta)
+
+    this.send(ws, {
+      t: 'welcome',
+      pv: PROTOCOL_VERSION,
+      memberId: member.id,
+      ...(newToken ? { token: newToken } : {}),
+      serverNow: Date.now(),
+      host: meta.hostMemberId,
+      settings: meta.settings,
+      state: this.publicState(),
+      members: this.memberViews(),
+      chat: this.chat,
+      lkAvailable: liveKitConfigured(this.env),
+    })
+    this.broadcastMember(member.id, 'join', ws)
+    log('info', 'hello.ok', { role: a.role, kind: msg.client.kind, resumed: !newToken })
+  }
+
+  private async onControl(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'ctl' }>) {
+    const meta = this.meta!
+    const hostOnly = meta.settings.controlMode === 'host'
+    if (hostOnly && !this.isHost(a)) return this.forbidden(ws, msg.id)
+    if (msg.a === 'load' && !msg.m) {
+      this.send(ws, { t: 'error', code: 'bad_message', msg: 'Missing media.', ref: msg.id })
+      return
+    }
+    const lead = this.currentLead()
+    const effectiveAt = Date.now() + lead
+    const next =
+      msg.a === 'load'
+        ? applyControl(
+            this.playback,
+            {
+              a: 'load',
+              mediaId: msg.m!.mediaId,
+              title: msg.m!.title ?? null,
+              source: msg.m!.source,
+              ...(msg.p !== undefined ? { p: msg.p } : {}),
+            },
+            effectiveAt,
+          )
+        : msg.a === 'seek'
+          ? applyControl(this.playback, { a: 'seek', p: msg.p ?? 0 }, effectiveAt)
+          : applyControl(
+              this.playback,
+              { a: msg.a, ...(msg.p !== undefined ? { p: msg.p } : {}) },
+              effectiveAt,
+            )
+    if (!next) {
+      // Idempotent no op: acknowledge with the current state to the sender only.
+      this.send(ws, {
+        t: 'state',
+        state: this.publicState(),
+        by: a.memberId,
+        cause: 'user',
+        ack: msg.id,
+      })
+      return
+    }
+    this.playback = { ...next, autoPaused: false, waitSince: null }
+    meta.lastActivityAt = Date.now()
+    await this.ctx.storage.put('playback', this.playback)
+    this.broadcast({
+      t: 'state',
+      state: this.publicState(),
+      by: a.memberId,
+      cause: msg.a === 'load' ? 'load' : 'user',
+      ack: msg.id,
+    })
+    log('info', 'control.applied', { action: msg.a, lead, revision: next.revision })
+  }
+
+  private onStatus(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'status' }>) {
+    if (a.role !== 'player') return
+    if (msg.s !== a.status) a.statusSince = Date.now()
+    a.status = msg.s
+    a.sync = msg.sync
+    a.drift = msg.d ?? null
+    if (msg.rtt !== undefined) {
+      a.rtt = msg.rtt
+      const w = this.rtts.get(a.memberId!) ?? []
+      w.push(msg.rtt)
+      if (w.length > 30) w.shift()
+      this.rtts.set(a.memberId!, w)
+    }
+    ws.serializeAttachment(a)
+    this.broadcastMember(a.memberId!, 'update')
+    this.evaluateWait()
+  }
+
+  private async onChat(a: Attachment, text: string) {
+    const member = this.members.get(a.memberId!)
+    if (!member) return
+    const msg: ChatMessage = {
+      seq: (this.chat.at(-1)?.seq ?? 0) + 1,
+      from: member.id,
+      name: member.name,
+      text,
+      at: Date.now(),
+    }
+    this.chat.push(msg)
+    if (this.chat.length > LIMITS.chatHistory) this.chat.shift()
+    await this.ctx.storage.put('chat', this.chat)
+    this.broadcast({ t: 'chat', msg })
+  }
+
+  private async onSettings(ws: WebSocket, a: Attachment, patch: Partial<Settings>) {
+    if (!this.isHost(a)) return this.forbidden(ws)
+    const meta = this.meta!
+    meta.settings = { ...meta.settings, ...patch }
+    await this.ctx.storage.put('meta', meta)
+    this.broadcast({ t: 'settings', settings: meta.settings, by: a.memberId! })
+    if (patch.waitForBuffering === false) this.evaluateWait()
+    log('info', 'settings.changed', { keys: Object.keys(patch) })
+  }
+
+  private async onKick(ws: WebSocket, a: Attachment, target: string) {
+    if (!this.isHost(a) || target === a.memberId) return this.forbidden(ws)
+    const m = this.members.get(target)
+    if (!m) return
+    m.banned = true
+    await this.persistMembers()
+    for (const s of this.socketsOf(target)) this.closeWs(s, CLOSE.kicked, 'removed')
+    log('info', 'kick')
+  }
+
+  private async onHostTransfer(ws: WebSocket, a: Attachment, to: string) {
+    if (!this.isHost(a)) return this.forbidden(ws)
+    if (!this.members.has(to) || !this.onlineMemberIds().has(to)) return
+    await this.setHost(to, 'transfer')
+  }
+
+  private async onLiveKit(ws: WebSocket, a: Attachment) {
+    if (!liveKitConfigured(this.env)) {
+      this.send(ws, { t: 'error', code: 'unavailable', msg: 'Voice and video are unavailable.' })
+      return
+    }
+    const member = this.members.get(a.memberId!)!
+    const room = `wr-${(await sha256(this.ctx.id.toString())).slice(0, 16)}`
+    const token = await mintLiveKitToken(this.env, room, member.id, member.name)
+    this.send(ws, { t: 'lk', url: this.env.LIVEKIT_URL!, token, room })
+    log('info', 'lk.token')
+  }
+
+  // ------------------------------------------------------------------ buffering policy
+
+  private evaluateWait(): void {
+    const meta = this.meta
+    if (!meta || this.playback.mediaId === null) return
+    const now = Date.now()
+    const players = this.ctx
+      .getWebSockets()
+      .map((s) => this.att(s))
+      .filter((x): x is Attachment => !!x && x.role === 'player' && x.memberId !== null)
+    const d = waitDecision({
+      playing: this.playback.playing,
+      autoPaused: this.playback.autoPaused,
+      waitForBuffering: meta.settings.waitForBuffering,
+      now,
+      waitSince: this.playback.waitSince,
+      members: players.map((p) => ({ id: p.memberId!, status: p.status, since: p.statusSince })),
+    })
+    if (d.kind === 'pause') void this.autoPause(d.waitingFor)
+    else if (d.kind === 'resume') void this.resumeFromWait('auto')
+    else if (d.kind === 'update' && d.waitingFor.join() !== this.playback.waitingFor.join()) {
+      this.playback.waitingFor = d.waitingFor
+      this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_wait' })
+    }
+    // Re evaluate soon while someone is buffering so the grace period elapses.
+    const buffering = players.some((p) => p.status === 'buffering' || p.status === 'ad')
+    if (this.waitTimer) clearTimeout(this.waitTimer)
+    this.waitTimer =
+      buffering || this.playback.autoPaused ? setTimeout(() => this.evaluateWait(), 1000) : null
+  }
+
+  private async autoPause(waitingFor: string[]) {
+    const next = applyControl(this.playback, { a: 'pause' }, Date.now() + this.currentLead())
+    if (!next) return
+    this.playback = { ...next, waitingFor, autoPaused: true, waitSince: Date.now() }
+    await this.ctx.storage.put('playback', this.playback)
+    this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_wait' })
+    log('info', 'wait.start', { count: waitingFor.length })
+  }
+
+  private async resumeFromWait(by: 'auto' | 'user') {
+    if (!this.playback.autoPaused) return
+    const next = applyControl(this.playback, { a: 'play' }, Date.now() + this.currentLead() + 300)
+    this.playback = next
+      ? { ...next, autoPaused: false, waitSince: null, waitingFor: [] }
+      : { ...this.playback, autoPaused: false, waitSince: null, waitingFor: [] }
+    await this.ctx.storage.put('playback', this.playback)
+    this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_resume' })
+    log('info', 'wait.end', { by })
+  }
+
+  // ------------------------------------------------------------------ alarms and lifecycle
+
+  /** Arm the single alarm for the earliest deadline. `closing` is a socket being closed. */
+  private async armAlarm(closing?: WebSocket): Promise<void> {
+    const now = Date.now()
+    const due: number[] = []
+    const sockets = this.ctx.getWebSockets().filter((s) => s !== closing)
+    if (this.meta?.claimDeadline) due.push(this.meta.claimDeadline)
+    const host = this.meta?.hostMemberId
+    const othersOnline = sockets.some((s) => {
+      const id = this.att(s)?.memberId
+      return id !== null && id !== undefined && id !== host
+    })
+    if (host && othersOnline && !sockets.some((s) => this.att(s)?.memberId === host)) {
+      due.push(now + Number(this.env.HOST_GRACE_MS ?? 30_000))
+    }
+    for (const s of sockets) {
+      const a = this.att(s)
+      if (a && a.memberId === null) due.push(a.openedAt + HELLO_TIMEOUT_MS)
+    }
+    if (sockets.length === 0) due.push(now + Number(this.env.IDLE_EXPIRY_MS ?? 86_400_000))
+    if (due.length) await this.ctx.storage.setAlarm(Math.max(now + 10, Math.min(...due)))
+  }
+
+  override async alarm(): Promise<void> {
+    const meta = this.meta
+    if (!meta) return
+    const now = Date.now()
+    const sockets = this.ctx.getWebSockets()
+    for (const s of sockets) {
+      const a = this.att(s)
+      if (a && a.memberId === null && now - a.openedAt >= HELLO_TIMEOUT_MS) {
+        this.send(s, { t: 'error', code: 'bad_message', msg: 'Hello timeout.', ref: 'hello' })
+        this.closeWs(s, CLOSE.helloTimeout, 'hello timeout')
+      }
+    }
+    if (meta.claimDeadline && now >= meta.claimDeadline && meta.hostMemberId === null) {
+      log('info', 'room.unclaimed')
+      return this.destroy()
+    }
+    const idleMs = Number(this.env.IDLE_EXPIRY_MS ?? 86_400_000)
+    if (sockets.length === 0 && now - meta.lastActivityAt >= idleMs) {
+      log('info', 'room.expired')
+      return this.destroy()
+    }
+    if (meta.hostMemberId && this.socketsOf(meta.hostMemberId).length === 0) {
+      const next = [...this.onlineMemberIds()][0]
+      if (next) await this.setHost(next, 'left')
+    }
+    await this.armAlarm()
+  }
+
+  private async destroy(): Promise<void> {
+    for (const s of this.ctx.getWebSockets()) this.closeWs(s, CLOSE.notFound, 'room ended')
+    await this.ctx.storage.deleteAlarm()
+    await this.ctx.storage.deleteAll()
+    this.meta = null
+    this.members.clear()
+    this.chat = []
+  }
+
+  private async setHost(memberId: string, reason: 'transfer' | 'left') {
+    this.meta!.hostMemberId = memberId
+    await this.ctx.storage.put('meta', this.meta)
+    this.broadcast({ t: 'host', member: memberId, reason })
+    log('info', 'host.changed', { reason })
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private att(ws: WebSocket): Attachment | null {
+    return (ws.deserializeAttachment() as Attachment | null) ?? null
+  }
+
+  private isHost(a: Attachment): boolean {
+    return a.memberId !== null && this.meta?.hostMemberId === a.memberId
+  }
+
+  private socketsOf(memberId: string): WebSocket[] {
+    return this.ctx.getWebSockets().filter((s) => this.att(s)?.memberId === memberId)
+  }
+
+  private onlineMemberIds(): Set<string> {
+    const ids = new Set<string>()
+    for (const s of this.ctx.getWebSockets()) {
+      const id = this.att(s)?.memberId
+      if (id) ids.add(id)
+    }
+    return ids
+  }
+
+  private currentLead(): number {
+    const oneWay = [...this.onlineMemberIds()].map((id) => p95(this.rtts.get(id) ?? []) / 2)
+    return computeLead(oneWay)
+  }
+
+  private publicState(): PlaybackState {
+    const { autoPaused: _a, waitSince: _w, ...state } = this.playback
+    return state
+  }
+
+  private memberView(id: string, exclude?: WebSocket): Member | null {
+    const m = this.members.get(id)
+    if (!m) return null
+    const sockets = this.socketsOf(id).filter((s) => s !== exclude)
+    const atts = sockets.map((s) => this.att(s)).filter((x): x is Attachment => x !== null)
+    const player = atts.find((x) => x.role === 'player')
+    return {
+      id: m.id,
+      name: m.name,
+      online: atts.length > 0,
+      away: atts.length > 0 && atts.every((x) => x.away),
+      status: player?.status ?? 'no_player',
+      sync: player?.sync ?? 'in_sync',
+      drift: player?.drift ?? null,
+      voice: this.voice.get(id) ?? { mic: false, cam: false },
+    }
+  }
+
+  private memberViews(): Member[] {
+    return [...this.onlineMemberIds()]
+      .map((id) => this.memberView(id))
+      .filter((m): m is Member => m !== null)
+  }
+
+  private broadcastMember(id: string, op: 'join' | 'leave' | 'update', exclude?: WebSocket) {
+    const member = this.memberView(id, exclude)
+    if (member) this.broadcast({ t: 'member', op, member }, exclude)
+  }
+
+  private async persistMembers(): Promise<void> {
+    // Keep active members plus a bounded list of banned ones.
+    const all = [...this.members.values()]
+    const banned = all.filter((m) => m.banned).slice(-64)
+    const active = all.filter((m) => !m.banned).slice(-64)
+    await this.ctx.storage.put('members', [...active, ...banned])
+  }
+
+  private allow(connId: string, kind: keyof typeof RATES): boolean {
+    let per = this.buckets.get(connId)
+    if (!per) {
+      per = new Map()
+      this.buckets.set(connId, per)
+    }
+    let b = per.get(kind)
+    if (!b) {
+      const [rate, burst] = RATES[kind]
+      b = new Bucket(rate, burst)
+      per.set(kind, b)
+    }
+    return b.take()
+  }
+
+  private violation(ws: WebSocket, a: Attachment) {
+    const now = Date.now()
+    const list = (this.violations.get(a.connId) ?? []).filter((t) => now - t < 30_000)
+    list.push(now)
+    this.violations.set(a.connId, list)
+    if (list.length >= 10) {
+      log('warn', 'rate_limited.close')
+      this.closeWs(ws, CLOSE.abuse, 'too many messages')
+    }
+  }
+
+  private forbidden(ws: WebSocket, ref?: string) {
+    this.send(ws, {
+      t: 'error',
+      code: 'forbidden',
+      msg: 'Only the host can do that.',
+      ...(ref ? { ref } : {}),
+    })
+  }
+
+  private send(ws: WebSocket, msg: ServerMessage) {
+    try {
+      ws.send(JSON.stringify(msg))
+    } catch {
+      // Socket already closing; the close handler cleans up.
+    }
+  }
+
+  private broadcast(msg: ServerMessage, exclude?: WebSocket) {
+    const frame = JSON.stringify(msg)
+    for (const s of this.ctx.getWebSockets()) {
+      if (s === exclude) continue
+      if (this.att(s)?.memberId === null) continue
+      try {
+        s.send(frame)
+      } catch {
+        // Ignore sockets that are closing.
+      }
+    }
+  }
+
+  private closeWs(ws: WebSocket, code: number, reason: string) {
+    try {
+      ws.close(code, reason)
+    } catch {
+      // Already closed.
+    }
+  }
+}

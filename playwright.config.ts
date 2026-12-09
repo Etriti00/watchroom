@@ -1,0 +1,35 @@
+import { defineConfig, devices } from '@playwright/test'
+
+const PORT = 8787
+
+export default defineConfig({
+  timeout: 45_000,
+  fullyParallel: true,
+  reporter: [['list'], ['html', { open: 'never' }]],
+  use: {
+    baseURL: `http://127.0.0.1:${PORT}`,
+    trace: 'retain-on-failure',
+    screenshot: 'only-on-failure',
+  },
+  projects: [
+    { name: 'api', testDir: 'tests/api' },
+    {
+      name: 'ui',
+      testDir: 'tests/e2e',
+      use: {
+        ...devices['Desktop Chrome'],
+        permissions: ['clipboard-read', 'clipboard-write'],
+        launchOptions: {
+          args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--autoplay-policy=no-user-gesture-required'],
+        },
+      },
+    },
+  ],
+  webServer: {
+    // Serves the built web app and the API from one origin, exactly like production.
+    command: `pnpm --filter @watchroom/room exec wrangler dev --port ${PORT} --ip 127.0.0.1 --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var APP_ORIGINS:http://localhost:5173`,
+    url: `http://127.0.0.1:${PORT}/health/live`,
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+  },
+})
