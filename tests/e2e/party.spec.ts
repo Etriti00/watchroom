@@ -1,0 +1,208 @@
+import { expect, test } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import {
+  MEDIA_URL,
+  joinParty,
+  loadLink,
+  newPerson,
+  offsetP95,
+  sampleVideo,
+  startParty,
+} from '../fixtures/room'
+
+test.describe('watch party', () => {
+  test('host starts a party in two clicks and the invite link is copied', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    const url = await startParty(host.page, 'Alex')
+    const copied = await host.page.evaluate(() => navigator.clipboard.readText())
+    expect(copied).toBe(url)
+    await expect(host.page.getByRole('heading', { name: 'What are we watching?' })).toBeVisible()
+    await host.ctx.close()
+  })
+
+  test('guest joins by link, the name is remembered, and both see each other', async ({
+    browser,
+  }) => {
+    const host = await newPerson(browser, 'Alex')
+    const guest = await newPerson(browser, 'Sam')
+    const url = await startParty(host.page, 'Alex')
+    await joinParty(guest.page, url, 'Sam')
+    await host.page.getByRole('tab', { name: /People/ }).click()
+    await expect(host.page.getByRole('list', { name: 'People' })).toContainText('Sam')
+    await guest.page.reload()
+    await expect(guest.page.getByTestId('connection')).toContainText('Live')
+    await host.ctx.close()
+    await guest.ctx.close()
+  })
+
+  test('play, pause and seek stay in sync between two viewers', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    const guest = await newPerson(browser, 'Sam')
+    const url = await startParty(host.page, 'Alex')
+    await joinParty(guest.page, url, 'Sam')
+
+    await loadLink(host.page)
+    // The guest is asked before loading video from a new site.
+    await guest.page.getByRole('button', { name: 'Allow' }).click()
+    const hv = host.page.getByTestId('room-video')
+    const gv = guest.page.getByTestId('room-video')
+    await expect(hv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+    await expect(gv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+
+    await host.page.getByRole('button', { name: 'Play (Space)' }).click()
+    await expect(gv).toHaveJSProperty('paused', false)
+    await expect(hv).toHaveJSProperty('paused', false)
+
+    // Let the drift controller settle, then compare positions on the shared wall clock.
+    await host.page.waitForTimeout(3000)
+    const [a, b] = await Promise.all([
+      sampleVideo(host.page, 25, 120),
+      sampleVideo(guest.page, 25, 120),
+    ])
+    const p95 = offsetP95(a, b)
+    test.info().annotations.push({ type: 'sync p95 ms', description: p95.toFixed(1) })
+    expect(p95).toBeLessThan(50)
+
+    // The guest pauses with Space; the host follows.
+    await guest.page.keyboard.press('Space')
+    await expect(hv).toHaveJSProperty('paused', true)
+    const [hp, gp] = await Promise.all([
+      hv.evaluate((v: HTMLVideoElement) => v.currentTime),
+      gv.evaluate((v: HTMLVideoElement) => v.currentTime),
+    ])
+    expect(Math.abs(hp - gp)).toBeLessThan(0.1)
+
+    // A seek lands everyone on the same spot.
+    await host.page.evaluate(() => {
+      const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
+      v.currentTime = 60
+    })
+    await expect
+      .poll(() => gv.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime)), {
+        timeout: 5000,
+      })
+      .toBe(60)
+
+    await host.ctx.close()
+    await guest.ctx.close()
+  })
+
+  test('a viewer that drifts is pulled back into sync', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    const guest = await newPerson(browser, 'Sam')
+    const url = await startParty(host.page, 'Alex')
+    await joinParty(guest.page, url, 'Sam')
+    await loadLink(host.page)
+    await guest.page.getByRole('button', { name: 'Allow' }).click()
+    const gv = guest.page.getByTestId('room-video')
+    await expect(gv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+    await host.page.getByRole('button', { name: 'Play (Space)' }).click()
+    await expect(gv).toHaveJSProperty('paused', false)
+    await host.page.waitForTimeout(1500)
+
+    // Knock the guest 400 ms behind without a user seek event the session would treat as intent.
+    await gv.evaluate((v: HTMLVideoElement) => {
+      v.playbackRate = 0.5
+    })
+    await guest.page.waitForTimeout(4800)
+    const [a, b] = await Promise.all([
+      sampleVideo(host.page, 20, 120),
+      sampleVideo(guest.page, 20, 120),
+    ])
+    expect(offsetP95(a, b)).toBeLessThan(80)
+    await host.ctx.close()
+    await guest.ctx.close()
+  })
+
+  test('chat shows markup as plain text, and reactions float on screen', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    const guest = await newPerson(browser, 'Sam')
+    const url = await startParty(host.page, 'Alex')
+    await joinParty(guest.page, url, 'Sam')
+    const payload = '<img src=x onerror="window.__pwned=1">hello'
+    await guest.page.getByLabel('Say something nice').fill(payload)
+    await guest.page.getByRole('button', { name: 'Send' }).click()
+    const log = host.page.getByRole('list', { name: 'Messages' })
+    await expect(log).toContainText(payload)
+    expect(
+      await host.page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned),
+    ).toBeUndefined()
+    await guest.page.getByRole('button', { name: 'React fire' }).click()
+    await expect(host.page.getByTestId('reaction').filter({ hasText: '🔥' })).toBeVisible()
+    await host.ctx.close()
+    await guest.ctx.close()
+  })
+
+  test('in host only mode a guest cannot control playback', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    const guest = await newPerson(browser, 'Sam')
+    const url = await startParty(host.page, 'Alex')
+    await joinParty(guest.page, url, 'Sam')
+    await loadLink(host.page)
+    await guest.page.getByRole('button', { name: 'Allow' }).click()
+    await host.page.getByRole('button', { name: 'Party settings' }).click()
+    await host.page.getByText('Only the host controls').click()
+    await host.page.getByRole('button', { name: 'Close' }).click()
+    await guest.page.waitForTimeout(300)
+    await guest.page.getByRole('button', { name: 'Play (Space)' }).click()
+    await expect(guest.page.getByText('Only the host can control playback')).toBeVisible()
+    await expect(host.page.getByTestId('room-video')).toHaveJSProperty('paused', true)
+    await host.ctx.close()
+    await guest.ctx.close()
+  })
+
+  test('host can remove a guest, who sees a clear message', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    const guest = await newPerson(browser, 'Sam')
+    const url = await startParty(host.page, 'Alex')
+    await joinParty(guest.page, url, 'Sam')
+    await host.page.getByRole('tab', { name: /People/ }).click()
+    await host.page.getByRole('button', { name: 'Remove: Sam' }).click()
+    await expect(
+      guest.page.getByRole('heading', { name: 'You were removed from this party.' }),
+    ).toBeVisible()
+    await host.ctx.close()
+    await guest.ctx.close()
+  })
+
+  test('unknown parties show a friendly ended state', async ({ page }) => {
+    await page.goto('/r/AAAAAAAAAAAAAAAAAAAAAA')
+    await expect(page.getByRole('heading', { name: 'This party has ended.' })).toBeVisible()
+    await page.getByRole('link', { name: 'Start a new party' }).click()
+    await expect(page).toHaveURL(/\/$/)
+  })
+
+  test('invalid links get a helpful message', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    await startParty(host.page, 'Alex')
+    await host.page.getByLabel('Paste a video link').fill('http://insecure.example/video.mp4')
+    await host.page.getByRole('button', { name: 'Play', exact: true }).click()
+    await expect(host.page.getByText('Only https links can be played.')).toBeVisible()
+    await host.ctx.close()
+  })
+
+  test('key screens have no serious accessibility violations', async ({ browser }) => {
+    const host = await newPerson(browser, 'Alex')
+    const page = host.page
+    await page.goto('/')
+    const landing = await new AxeBuilder({ page }).analyze()
+    expect(
+      landing.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+    ).toEqual([])
+    await page.getByRole('button', { name: 'Start a party' }).click()
+    await page.waitForURL(/\/r\//)
+    const join = await new AxeBuilder({ page }).analyze()
+    expect(
+      join.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+    ).toEqual([])
+    await page.getByLabel('Your name').fill('Alex')
+    await page.getByRole('button', { name: 'Join party' }).click()
+    await expect(page.getByTestId('connection')).toContainText('Live')
+    await loadLink(page, MEDIA_URL)
+    const room = await new AxeBuilder({ page }).analyze()
+    expect(
+      room.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+    ).toEqual([])
+    await host.ctx.close()
+  })
+})

@@ -47,6 +47,8 @@ export class SyncSession {
   private timer: unknown = null
   private scheduled: unknown = null
   private ownActionUntil = 0
+  /** Seek targets we issued ourselves, so their `seeked` events are not mistaken for user intent. */
+  private ownSeeks: Array<{ ms: number; until: number }> = []
   private settleUntil = 0
   private lastReported = ''
   private unsubs: Array<() => void> = []
@@ -100,7 +102,7 @@ export class SyncSession {
     const off = Math.abs(this.player.getPosition() - target)
     this.markOwn()
     if (off > 40 && (st.playing ? off > this.seekTolerance() : true)) {
-      await this.player.seek(target)
+      await this.seekTo(target)
     }
     if (st.playing && this.player.isPaused()) {
       try {
@@ -111,12 +113,27 @@ export class SyncSession {
     } else if (!st.playing && !this.player.isPaused()) {
       this.player.pause()
       // Land exactly on the paused position after the pause takes effect.
-      await this.player.seek(st.position)
+      await this.seekTo(st.position)
     }
   }
 
   private seekTolerance(): number {
     return this.player.rate === 'continuous' ? 40 : 300
+  }
+
+  private seekTo(ms: number): void | Promise<void> {
+    const now = this.ports.now()
+    this.ownSeeks = this.ownSeeks.filter((x) => x.until > now)
+    this.ownSeeks.push({ ms, until: now + 3000 })
+    return this.player.seek(ms)
+  }
+
+  private isOwnSeek(pos: number): boolean {
+    const now = this.ports.now()
+    const i = this.ownSeeks.findIndex((x) => x.until > now && Math.abs(x.ms - pos) < 300)
+    if (i < 0) return false
+    this.ownSeeks.splice(i, 1)
+    return true
   }
 
   private markOwn(): void {
@@ -126,13 +143,18 @@ export class SyncSession {
   private onLocal(kind: 'pause' | 'play' | 'seeked'): void {
     const st = this.state
     if (!st || this.disposed) return
-    const now = this.ports.now()
-    if (now < this.ownActionUntil) return
     if (this.player.isAdActive?.()) return
     const pos = this.player.getPosition()
+    if (kind === 'seeked') {
+      // Seeks are matched against our own targets, not a time window, so a user seek
+      // right after an automatic correction still counts.
+      if (!this.isOwnSeek(pos) && Math.abs(pos - this.expectedNow()) > 250) this.intent('seek', pos)
+      this.report(true)
+      return
+    }
+    if (this.ports.now() < this.ownActionUntil) return
     if (kind === 'pause' && st.playing) this.intent('pause', pos)
     else if (kind === 'play' && !st.playing) this.intent('play', pos)
-    else if (kind === 'seeked' && Math.abs(pos - this.expectedNow()) > 250) this.intent('seek', pos)
     this.report(true)
   }
 
@@ -179,7 +201,7 @@ export class SyncSession {
       this.markOwn()
       this.settleUntil = now + SETTLE_AFTER_COMMAND_MS
       const t0 = this.ports.now()
-      void Promise.resolve(this.player.seek(action.toMs)).then(() =>
+      void Promise.resolve(this.seekTo(action.toMs)).then(() =>
         this.drift.noteSeekLatency(this.ports.now() - t0),
       )
     }

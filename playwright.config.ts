@@ -3,7 +3,8 @@ import { defineConfig, devices } from '@playwright/test'
 const PORT = 8787
 
 export default defineConfig({
-  timeout: 45_000,
+  timeout: 60_000,
+  globalSetup: './tests/global-setup.ts',
   fullyParallel: true,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
@@ -27,7 +28,7 @@ export default defineConfig({
   ],
   webServer: {
     // Serves the built web app and the API from one origin, exactly like production.
-    command: `pnpm --filter @watchroom/room exec wrangler dev --port ${PORT} --ip 127.0.0.1 --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var APP_ORIGINS:http://localhost:5173`,
+    command: `pnpm --filter @watchroom/web build && pnpm --filter @watchroom/room exec wrangler dev --port ${PORT} --ip 127.0.0.1 --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var APP_ORIGINS:http://localhost:5173`,
     url: `http://127.0.0.1:${PORT}/health/live`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

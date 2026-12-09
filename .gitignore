@@ -8,3 +8,4 @@ playwright-report
 .dev.vars
 .env
 *.log
+tests/fixtures/media

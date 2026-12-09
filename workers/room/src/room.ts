@@ -601,7 +601,10 @@ export class Room extends DurableObject<Env> {
     if (!m) return null
     const sockets = this.socketsOf(id).filter((s) => s !== exclude)
     const atts = sockets.map((s) => this.att(s)).filter((x): x is Attachment => x !== null)
-    const player = atts.find((x) => x.role === 'player')
+    // A member may have a web player idle (no_player) and an extension player active.
+    const player =
+      atts.find((x) => x.role === 'player' && x.status !== 'no_player') ??
+      atts.find((x) => x.role === 'player')
     return {
       id: m.id,
       name: m.name,

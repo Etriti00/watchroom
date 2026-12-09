@@ -1,0 +1,406 @@
+import {
+  PROTOCOL_VERSION,
+  TERMINAL_CLOSE_CODES,
+  parseServerFrame,
+  type ChatMessage,
+  type ClientMessageInput,
+  type Member,
+  type PlaybackState,
+  type PlayerStatus,
+  type Reaction,
+  type ServerMessage,
+  type Settings,
+  type SyncStatus,
+} from '@watchroom/protocol'
+import { ClockEstimator, initialState } from '@watchroom/sync-core'
+
+/** The subset of WebSocket used here, so the extension can pass a port backed socket. */
+export interface SocketLike {
+  readonly readyState: number
+  send(data: string): void
+  close(code?: number, reason?: string): void
+  onopen: ((ev: unknown) => void) | null
+  onmessage: ((ev: { data: unknown }) => void) | null
+  onclose: ((ev: { code: number }) => void) | null
+  onerror: ((ev: unknown) => void) | null
+}
+
+export type Phase = 'connecting' | 'syncing' | 'live' | 'reconnecting' | 'ended'
+export type EndReason = 'kicked' | 'not_found' | 'locked' | 'full' | 'invalid_token' | 'outdated'
+
+export interface RoomSnapshot {
+  phase: Phase
+  endReason: EndReason | null
+  me: string | null
+  host: string | null
+  settings: Settings | null
+  playback: PlaybackState
+  members: Member[]
+  chat: ChatMessage[]
+  lkAvailable: boolean
+  lastError: { code: string; msg: string; at: number } | null
+}
+
+export interface RoomClientOptions {
+  url: string
+  name: string
+  kind: 'web' | 'ext'
+  role: 'ui' | 'player'
+  version: string
+  token?: string | undefined
+  claim?: string | undefined
+  createSocket?: (url: string) => SocketLike
+  onToken?: (token: string) => void
+}
+
+type Listener = () => void
+
+const PING_BURST = 8
+const PING_BURST_GAP_MS = 60
+const PING_STEADY_MS = 10_000
+const PONG_TIMEOUT_MS = 25_000
+
+/** Owns one room connection: hello, clock sync, reconnects with resume, and a snapshot store. */
+export class RoomClient {
+  readonly clock = new ClockEstimator()
+  private ws: SocketLike | null = null
+  private snap: RoomSnapshot = {
+    phase: 'connecting',
+    endReason: null,
+    me: null,
+    host: null,
+    settings: null,
+    playback: initialState(),
+    members: [],
+    chat: [],
+    lkAvailable: false,
+    lastError: null,
+  }
+  private listeners = new Set<Listener>()
+  private stateListeners = new Set<(s: PlaybackState, cause: string) => void>()
+  private reactionListeners = new Set<(r: { from: string; e: Reaction }) => void>()
+  private lkListeners = new Set<(lk: { url: string; token: string }) => void>()
+  private attempt = 0
+  private timers = new Set<ReturnType<typeof setTimeout>>()
+  private pingSeq = 0
+  private pending = new Map<number, number>()
+  private lastPongAt = 0
+  private stopped = false
+  private token: string | undefined
+  private claim: string | undefined
+
+  constructor(private readonly opts: RoomClientOptions) {
+    this.token = opts.token
+    this.claim = opts.claim
+  }
+
+  // ---------------------------------------------------------------- store
+
+  subscribe = (l: Listener): (() => void) => {
+    this.listeners.add(l)
+    return () => this.listeners.delete(l)
+  }
+
+  getSnapshot = (): RoomSnapshot => this.snap
+
+  private set(patch: Partial<RoomSnapshot>): void {
+    this.snap = { ...this.snap, ...patch }
+    this.listeners.forEach((l) => l())
+  }
+
+  onState(cb: (s: PlaybackState, cause: string) => void): () => void {
+    this.stateListeners.add(cb)
+    return () => this.stateListeners.delete(cb)
+  }
+
+  onReaction(cb: (r: { from: string; e: Reaction }) => void): () => void {
+    this.reactionListeners.add(cb)
+    return () => this.reactionListeners.delete(cb)
+  }
+
+  onLiveKit(cb: (lk: { url: string; token: string }) => void): () => void {
+    this.lkListeners.add(cb)
+    return () => this.lkListeners.delete(cb)
+  }
+
+  /** Local time base shared with SyncSession. */
+  now(): number {
+    return performance.timeOrigin + performance.now()
+  }
+
+  serverNow(): number {
+    return this.now() + this.clock.offset
+  }
+
+  // ---------------------------------------------------------------- lifecycle
+
+  connect(): void {
+    this.stopped = false
+    const create =
+      this.opts.createSocket ?? ((u: string) => new WebSocket(u) as unknown as SocketLike)
+    const ws = create(this.opts.url)
+    this.ws = ws
+    ws.onopen = () => {
+      this.send({
+        t: 'hello',
+        pv: [PROTOCOL_VERSION, PROTOCOL_VERSION],
+        client: { kind: this.opts.kind, ver: this.opts.version, role: this.opts.role },
+        name: this.opts.name,
+        ...(this.token ? { token: this.token } : {}),
+        ...(this.claim ? { claim: this.claim } : {}),
+      })
+    }
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') return
+      const msg = parseServerFrame(ev.data)
+      if (msg) this.handle(msg)
+    }
+    ws.onclose = (ev) => this.onClose(ws, ev.code)
+    ws.onerror = () => {}
+  }
+
+  private onClose(ws: SocketLike, code: number): void {
+    if (ws !== this.ws) return
+    this.clearTimers()
+    this.ws = null
+    if (this.stopped) return
+    if (TERMINAL_CLOSE_CODES.has(code)) {
+      const reason: Record<number, EndReason> = {
+        4403: 'kicked',
+        4404: 'not_found',
+        4423: 'locked',
+        4503: 'full',
+        4401: 'invalid_token',
+        4400: 'outdated',
+      }
+      this.set({ phase: 'ended', endReason: reason[code] ?? 'not_found' })
+      return
+    }
+    this.set({ phase: 'reconnecting' })
+    const delay = Math.random() * Math.min(10_000, 250 * 2 ** this.attempt)
+    this.attempt++
+    this.later(() => this.connect(), delay)
+  }
+
+  /** Force a reconnect, for example after the network comes back. */
+  reconnect(): void {
+    this.ws?.close(4000, 'reconnect')
+  }
+
+  close(): void {
+    this.stopped = true
+    this.clearTimers()
+    this.ws?.close(1000, 'bye')
+    this.ws = null
+  }
+
+  /** Re estimate the clock, for example when the tab becomes visible again. */
+  resyncClock(): void {
+    this.clock.reset()
+    this.pingBurst()
+  }
+
+  // ---------------------------------------------------------------- messages
+
+  private handle(msg: ServerMessage): void {
+    switch (msg.t) {
+      case 'welcome': {
+        this.attempt = 0
+        this.claim = undefined
+        if (msg.token) {
+          this.token = msg.token
+          this.opts.onToken?.(msg.token)
+        }
+        // Seed the clock from the welcome so the room renders sensibly before the burst finishes.
+        if (!this.clock.ready) this.clock.addSample(this.now(), msg.serverNow, this.now())
+        this.set({
+          phase: 'syncing',
+          me: msg.memberId,
+          host: msg.host,
+          settings: msg.settings,
+          playback: msg.state,
+          members: msg.members,
+          chat: msg.chat,
+          lkAvailable: msg.lkAvailable,
+        })
+        this.lastPongAt = this.now()
+        this.pingBurst()
+        this.steadyPings()
+        return
+      }
+      case 'pong': {
+        const sent = this.pending.get(msg.i)
+        if (sent === undefined) return
+        this.pending.delete(msg.i)
+        this.lastPongAt = this.now()
+        this.clock.addSample(msg.c, msg.s, this.now())
+        return
+      }
+      case 'state':
+        this.set({ playback: msg.state })
+        this.stateListeners.forEach((l) => l(msg.state, msg.cause))
+        return
+      case 'member': {
+        const others = this.snap.members.filter((m) => m.id !== msg.member.id)
+        this.set({
+          members:
+            msg.op === 'leave' ? others : [...others, msg.member].sort(byJoin(this.snap.members)),
+        })
+        return
+      }
+      case 'chat':
+        this.set({ chat: [...this.snap.chat, msg.msg].slice(-200) })
+        return
+      case 'react':
+        this.reactionListeners.forEach((l) => l({ from: msg.from, e: msg.e }))
+        return
+      case 'settings':
+        this.set({ settings: msg.settings })
+        return
+      case 'host':
+        this.set({ host: msg.member })
+        return
+      case 'lk':
+        this.lkListeners.forEach((l) => l({ url: msg.url, token: msg.token }))
+        return
+      case 'error':
+        this.set({ lastError: { code: msg.code, msg: msg.msg, at: Date.now() } })
+        return
+    }
+  }
+
+  private pingBurst(): void {
+    for (let k = 0; k < PING_BURST; k++) this.later(() => this.ping(), k * PING_BURST_GAP_MS)
+    this.later(
+      () => {
+        this.clock.update()
+        if (this.snap.phase === 'syncing') this.set({ phase: 'live' })
+      },
+      PING_BURST * PING_BURST_GAP_MS + 150,
+    )
+  }
+
+  private steadyPings(): void {
+    this.later(() => {
+      if (this.now() - this.lastPongAt > PONG_TIMEOUT_MS) {
+        this.reconnect()
+        return
+      }
+      this.ping()
+      this.later(() => this.clock.update(), 1000)
+      this.steadyPings()
+    }, PING_STEADY_MS)
+  }
+
+  private ping(): void {
+    const i = ++this.pingSeq
+    const c = this.now()
+    this.pending.set(i, c)
+    if (this.pending.size > 32) this.pending.delete(this.pending.keys().next().value as number)
+    this.send({ t: 'ping', i, c })
+  }
+
+  send(msg: ClientMessageInput): void {
+    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(msg))
+  }
+
+  // ---------------------------------------------------------------- commands
+
+  control(a: 'play' | 'pause' | 'seek', p?: number): void {
+    this.send({
+      t: 'ctl',
+      id: cid(),
+      a,
+      ...(p !== undefined ? { p: Math.max(0, Math.round(p)) } : {}),
+      br: this.snap.playback.revision,
+    })
+  }
+
+  load(
+    m: { mediaId: string; title?: string; source: NonNullable<PlaybackState['source']> },
+    p?: number,
+  ): void {
+    this.send({
+      t: 'ctl',
+      id: cid(),
+      a: 'load',
+      m,
+      ...(p !== undefined ? { p } : {}),
+      br: this.snap.playback.revision,
+    })
+  }
+
+  status(s: PlayerStatus, sync: SyncStatus, d: number, rtt: number, mid?: string): void {
+    this.send({ t: 'status', s, sync, d, rtt, ...(mid ? { mid } : {}) })
+  }
+
+  chat(text: string): void {
+    this.send({ t: 'chat', cid: cid(), text })
+  }
+
+  react(e: Reaction): void {
+    this.send({ t: 'react', e })
+  }
+
+  settings(patch: Partial<Settings>): void {
+    this.send({ t: 'settings', patch })
+  }
+
+  kick(member: string): void {
+    this.send({ t: 'kick', member })
+  }
+
+  makeHost(to: string): void {
+    this.send({ t: 'host', to })
+  }
+
+  voice(mic: boolean, cam: boolean): void {
+    this.send({ t: 'voice', mic, cam })
+  }
+
+  presence(away: boolean): void {
+    this.send({ t: 'presence', a: away ? 'away' : 'active' })
+  }
+
+  requestLiveKit(): void {
+    this.send({ t: 'lk' })
+  }
+
+  skipWaiting(): void {
+    this.send({ t: 'skip' })
+  }
+
+  get canControl(): boolean {
+    const s = this.snap
+    return s.settings?.controlMode !== 'host' || s.host === s.me
+  }
+
+  get memberToken(): string | undefined {
+    return this.token
+  }
+
+  // ---------------------------------------------------------------- timers
+
+  private later(fn: () => void, ms: number): void {
+    const h = setTimeout(() => {
+      this.timers.delete(h)
+      fn()
+    }, ms)
+    this.timers.add(h)
+  }
+
+  private clearTimers(): void {
+    this.timers.forEach((h) => clearTimeout(h))
+    this.timers.clear()
+    this.pending.clear()
+  }
+}
+
+function cid(): string {
+  return Math.random().toString(36).slice(2, 12)
+}
+
+function byJoin(prev: Member[]) {
+  const order = new Map(prev.map((m, i) => [m.id, i]))
+  return (a: Member, b: Member) => (order.get(a.id) ?? 1e9) - (order.get(b.id) ?? 1e9)
+}
