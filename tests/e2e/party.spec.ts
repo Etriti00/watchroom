@@ -35,57 +35,61 @@ test.describe('watch party', () => {
     await guest.ctx.close()
   })
 
-  test('play, pause and seek stay in sync between two viewers', { tag: '@perf' }, async ({ browser }) => {
-    const host = await newPerson(browser, 'Alex')
-    const guest = await newPerson(browser, 'Sam')
-    const url = await startParty(host.page, 'Alex')
-    await joinParty(guest.page, url, 'Sam')
+  test(
+    'play, pause and seek stay in sync between two viewers',
+    { tag: '@perf' },
+    async ({ browser }) => {
+      const host = await newPerson(browser, 'Alex')
+      const guest = await newPerson(browser, 'Sam')
+      const url = await startParty(host.page, 'Alex')
+      await joinParty(guest.page, url, 'Sam')
 
-    await loadLink(host.page)
-    // The guest is asked before loading video from a new site.
-    await guest.page.getByRole('button', { name: 'Allow' }).click()
-    const hv = host.page.getByTestId('room-video')
-    const gv = guest.page.getByTestId('room-video')
-    await expect(hv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
-    await expect(gv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+      await loadLink(host.page)
+      // The guest is asked before loading video from a new site.
+      await guest.page.getByRole('button', { name: 'Allow' }).click()
+      const hv = host.page.getByTestId('room-video')
+      const gv = guest.page.getByTestId('room-video')
+      await expect(hv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+      await expect(gv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
 
-    await host.page.getByRole('button', { name: 'Play (Space)' }).click()
-    await expect(gv).toHaveJSProperty('paused', false)
-    await expect(hv).toHaveJSProperty('paused', false)
+      await host.page.getByRole('button', { name: 'Play (Space)' }).click()
+      await expect(gv).toHaveJSProperty('paused', false)
+      await expect(hv).toHaveJSProperty('paused', false)
 
-    // Let the drift controller settle, then compare positions on the shared wall clock.
-    await host.page.waitForTimeout(3000)
-    const [a, b] = await Promise.all([
-      sampleVideo(host.page, 25, 120),
-      sampleVideo(guest.page, 25, 120),
-    ])
-    const p95 = offsetP95(a, b)
-    test.info().annotations.push({ type: 'sync p95 ms', description: p95.toFixed(1) })
-    expect(p95).toBeLessThan(50)
+      // Let the drift controller settle, then compare positions on the shared wall clock.
+      await host.page.waitForTimeout(3000)
+      const [a, b] = await Promise.all([
+        sampleVideo(host.page, 25, 120),
+        sampleVideo(guest.page, 25, 120),
+      ])
+      const p95 = offsetP95(a, b)
+      test.info().annotations.push({ type: 'sync p95 ms', description: p95.toFixed(1) })
+      expect(p95).toBeLessThan(50)
 
-    // The guest pauses with Space; the host follows.
-    await guest.page.keyboard.press('Space')
-    await expect(hv).toHaveJSProperty('paused', true)
-    const [hp, gp] = await Promise.all([
-      hv.evaluate((v: HTMLVideoElement) => v.currentTime),
-      gv.evaluate((v: HTMLVideoElement) => v.currentTime),
-    ])
-    expect(Math.abs(hp - gp)).toBeLessThan(0.1)
+      // The guest pauses with Space; the host follows.
+      await guest.page.keyboard.press('Space')
+      await expect(hv).toHaveJSProperty('paused', true)
+      const [hp, gp] = await Promise.all([
+        hv.evaluate((v: HTMLVideoElement) => v.currentTime),
+        gv.evaluate((v: HTMLVideoElement) => v.currentTime),
+      ])
+      expect(Math.abs(hp - gp)).toBeLessThan(0.1)
 
-    // A seek lands everyone on the same spot.
-    await host.page.evaluate(() => {
-      const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
-      v.currentTime = 60
-    })
-    await expect
-      .poll(() => gv.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime)), {
-        timeout: 5000,
+      // A seek lands everyone on the same spot.
+      await host.page.evaluate(() => {
+        const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
+        v.currentTime = 60
       })
-      .toBe(60)
+      await expect
+        .poll(() => gv.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime)), {
+          timeout: 5000,
+        })
+        .toBe(60)
 
-    await host.ctx.close()
-    await guest.ctx.close()
-  })
+      await host.ctx.close()
+      await guest.ctx.close()
+    },
+  )
 
   test('a viewer that drifts is pulled back into sync', async ({ browser }) => {
     const host = await newPerson(browser, 'Alex')
@@ -158,6 +162,14 @@ test.describe('watch party', () => {
     await joinParty(guest.page, url, 'Sam')
     await host.page.getByRole('tab', { name: /People/ }).click()
     await host.page.getByRole('button', { name: 'Remove: Sam' }).click()
+    // Removing asks first and names the consequence; Cancel keeps Sam in the party.
+    await expect(host.page.getByRole('alert')).toContainText("Remove Sam? They can't rejoin")
+    await host.page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(
+      guest.page.getByRole('heading', { name: 'You were removed from this party.' }),
+    ).toBeHidden()
+    await host.page.getByRole('button', { name: 'Remove: Sam' }).click()
+    await host.page.getByRole('button', { name: 'Remove Sam' }).click()
     await expect(
       guest.page.getByRole('heading', { name: 'You were removed from this party.' }),
     ).toBeVisible()

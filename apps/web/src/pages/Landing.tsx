@@ -72,7 +72,7 @@ export function Landing() {
                   autoComplete="off"
                   aria-describedby="code-help"
                   aria-invalid={codeError !== null}
-                  className="h-12 w-full rounded-control border border-line bg-surface px-4 outline-none focus:border-accent"
+                  className="h-12 w-full rounded-control border border-line bg-surface px-4 focus:border-accent"
                 />
                 <p
                   id="code-help"

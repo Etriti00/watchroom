@@ -38,7 +38,13 @@ interface StageProps {
 export function Stage(p: StageProps) {
   const src = p.playback.source
   return (
-    <div className="relative flex h-full w-full items-center justify-center overflow-hidden bg-black">
+    <div
+      className={`theater relative flex h-full w-full justify-center bg-black ${
+        src === null
+          ? 'items-start overflow-y-auto sm:items-center'
+          : 'items-center overflow-hidden'
+      }`}
+    >
       {src === null && <SourcePicker {...p} />}
       {src?.kind === 'url' && <UrlPlayer key={src.url} source={src} {...p} />}
       {src?.kind === 'youtube' && <YouTubePlayer key={src.videoId} source={src} {...p} />}
@@ -350,7 +356,7 @@ function SourcePicker(p: StageProps) {
         )}
         <h2 className="text-center text-2xl font-semibold">{m.pickTitle}</h2>
         <p className="mt-1 text-center text-fg-muted">{m.pickBody}</p>
-        <form onSubmit={submit} className="mt-8">
+        <form onSubmit={submit} noValidate className="mt-8">
           <label
             htmlFor="source-url"
             className="mb-1.5 flex items-center gap-2 text-sm font-medium"
@@ -367,7 +373,7 @@ function SourcePicker(p: StageProps) {
               placeholder="https://www.youtube.com/watch?v=…"
               aria-describedby="source-help"
               aria-invalid={err !== null}
-              className="h-12 min-w-0 flex-1 rounded-control border border-line bg-surface px-4 outline-none focus:border-accent"
+              className="h-12 min-w-0 flex-1 rounded-control border border-line bg-surface px-4 focus:border-accent"
             />
             <button
               type="submit"

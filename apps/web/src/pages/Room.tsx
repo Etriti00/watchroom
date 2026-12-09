@@ -96,7 +96,7 @@ function JoinCard({ info, onJoin }: { info: RoomInfo; onJoin: (name: string) => 
           onChange={(e) => setValue(e.target.value)}
           aria-describedby="name-help"
           aria-invalid={error !== null}
-          className="h-12 w-full rounded-control border border-line bg-surface-2 px-4 outline-none focus:border-accent"
+          className="h-12 w-full rounded-control border border-line bg-surface-2 px-4 focus:border-accent"
         />
         <p id="name-help" className={`mt-1.5 text-sm ${error ? 'text-danger' : 'text-fg-subtle'}`}>
           {error ?? m.nameHelp}
@@ -283,7 +283,7 @@ function LiveRoom({
           <button
             onClick={() => setSettingsOpen(true)}
             aria-label={m.settings}
-            className="grid size-10 place-items-center rounded-full bg-surface-2 hover:bg-surface-3"
+            className="grid size-11 place-items-center rounded-full bg-surface-2 hover:bg-surface-3"
           >
             <SettingsIcon className="size-5" />
           </button>
@@ -291,8 +291,9 @@ function LiveRoom({
       </header>
       <div className="grid min-h-0 grid-cols-1 grid-rows-[1fr_auto] lg:grid-cols-[1fr_22rem] lg:grid-rows-1">
         <main className="flex min-h-0 flex-col">
+          <h1 className="sr-only">{m.roomHeading}</h1>
           <CallTiles tiles={call.state.tiles} members={snap.members} />
-          <div ref={stageRef} className="relative min-h-[40vh] flex-1">
+          <div ref={stageRef} className="theater relative min-h-[40vh] flex-1">
             {snap.phase === 'connecting' ? (
               <div className="grid h-full place-items-center bg-black text-fg-muted">
                 <span className="flex items-center gap-2">
@@ -457,7 +458,7 @@ function CopyInvite({ roomId }: { roomId: string }) {
           toast(inviteUrl(roomId), 'info')
         }
       }}
-      className="inline-flex h-10 items-center gap-2 rounded-full bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3"
+      className="inline-flex h-11 items-center gap-2 rounded-full bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3"
     >
       {done ? (
         <Check className="size-4 text-success" aria-hidden />
@@ -499,7 +500,7 @@ function SettingsDialog({
         <button
           onClick={onClose}
           aria-label="Close"
-          className="grid size-9 place-items-center rounded-full hover:bg-surface-2"
+          className="grid size-11 place-items-center rounded-full hover:bg-surface-2"
         >
           <X className="size-5" />
         </button>
@@ -511,7 +512,7 @@ function SettingsDialog({
             {(['everyone', 'host'] as const).map((mode) => (
               <label
                 key={mode}
-                className={`cursor-pointer rounded-control border px-3 py-2.5 text-sm ${
+                className={`cursor-pointer rounded-control border px-3 py-3 text-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent-2 ${
                   settings.controlMode === mode ? 'border-accent bg-accent/10' : 'border-line'
                 }`}
               >
@@ -607,5 +608,5 @@ function Ended({ reason }: { reason: keyof typeof m.ended }) {
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
-  return <div className="grid min-h-full place-items-center p-6">{children}</div>
+  return <main className="grid min-h-full place-items-center p-6">{children}</main>
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Maximize,
+  Smile,
   Mic,
   MicOff,
   MonitorUp,
@@ -146,25 +147,13 @@ export function ControlBar(p: Props) {
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
           {p.call.available && (
             <>
-              <IconButton
-                label={p.call.mic ? m.micOn : m.micOff}
-                onClick={p.onMic}
-                active={p.call.mic}
-              >
+              <IconButton label={m.mic} onClick={p.onMic} active={p.call.mic}>
                 {p.call.mic ? <Mic className="size-5" /> : <MicOff className="size-5" />}
               </IconButton>
-              <IconButton
-                label={p.call.cam ? m.camOn : m.camOff}
-                onClick={p.onCam}
-                active={p.call.cam}
-              >
+              <IconButton label={m.camera} onClick={p.onCam} active={p.call.cam}>
                 {p.call.cam ? <Video className="size-5" /> : <VideoOff className="size-5" />}
               </IconButton>
-              <IconButton
-                label={p.call.sharing ? m.stopSharing : m.shareTab}
-                onClick={p.onShare}
-                active={p.call.sharing}
-              >
+              <IconButton label={m.shareTab} onClick={p.onShare} active={p.call.sharing}>
                 {p.call.sharing ? (
                   <MonitorX className="size-5" />
                 ) : (
@@ -190,22 +179,32 @@ export function ControlBar(p: Props) {
 }
 
 function ReactionBar({ onReact }: { onReact: (e: Reaction) => void }) {
+  const [open, setOpen] = useState(false)
   return (
-    <div
-      className="hidden items-center rounded-full bg-surface-2 px-1 md:flex"
-      role="group"
-      aria-label="Reactions"
-    >
-      {REACTIONS.slice(0, 6).map((e) => (
-        <button
-          key={e}
-          onClick={() => onReact(e)}
-          aria-label={`React ${e}`}
-          className="grid size-9 place-items-center rounded-full text-lg transition hover:scale-125 hover:bg-surface-3 active:scale-95"
-        >
-          {REACTION_EMOJI[e]}
-        </button>
-      ))}
+    <div className="relative">
+      {/* Small screens: one button opens the reactions above the bar. */}
+      <div className="md:hidden">
+        <IconButton label={m.react} onClick={() => setOpen((o) => !o)} active={open}>
+          <Smile className="size-5" />
+        </IconButton>
+      </div>
+      <div
+        className={`${open ? 'flex' : 'hidden'} absolute bottom-full left-0 mb-2 items-center rounded-full bg-surface-2 px-1 shadow-float md:static md:mb-0 md:flex md:shadow-none`}
+        role="group"
+        aria-label="Reactions"
+        onKeyDown={(e) => e.key === 'Escape' && setOpen(false)}
+      >
+        {REACTIONS.slice(0, 6).map((e) => (
+          <button
+            key={e}
+            onClick={() => onReact(e)}
+            aria-label={`React ${e}`}
+            className="grid size-11 place-items-center rounded-full text-lg transition hover:scale-125 hover:bg-surface-3 active:scale-95"
+          >
+            {REACTION_EMOJI[e]}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }

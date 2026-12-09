@@ -28,7 +28,7 @@ export function SidePanel(p: Props) {
             aria-selected={tab === t}
             aria-controls={`panel-${t}`}
             onClick={() => setTab(t)}
-            className={`h-10 flex-1 rounded-control text-sm font-medium transition ${
+            className={`h-11 flex-1 rounded-control text-sm font-medium transition ${
               tab === t ? 'bg-surface-3 text-fg' : 'text-fg-muted hover:bg-surface-2'
             }`}
           >
@@ -79,7 +79,7 @@ function Chat({ client, me, chat }: Props) {
           <li key={c.seq} className="animate-fade-in">
             <div className="flex items-baseline gap-2">
               <span
-                className={`text-sm font-semibold ${c.from === me ? 'text-accent-2' : 'text-fg'}`}
+                className={`text-sm font-semibold ${c.from === me ? 'text-accent-text' : 'text-fg'}`}
               >
                 {c.name}
                 {c.from === me && <span className="sr-only"> ({m.you})</span>}
@@ -106,7 +106,7 @@ function Chat({ client, me, chat }: Props) {
           onChange={(e) => setText(e.target.value)}
           placeholder={m.chatPlaceholder}
           autoComplete="off"
-          className="h-11 min-w-0 flex-1 rounded-full border border-line bg-surface-2 px-4 text-sm outline-none focus:border-accent"
+          className="h-11 min-w-0 flex-1 rounded-full border border-line bg-surface-2 px-4 text-sm focus:border-accent"
         />
         <button
           type="submit"
@@ -155,7 +155,7 @@ function People({ client, me, host, members }: Props) {
         return (
           <li
             key={mem.id}
-            className="group flex items-center gap-3 rounded-control px-2 py-2 hover:bg-surface-2"
+            className="group flex flex-wrap items-center gap-3 rounded-control px-2 py-2 hover:bg-surface-2"
           >
             <Avatar name={mem.name} />
             <div className="min-w-0 flex-1">
@@ -163,7 +163,7 @@ function People({ client, me, host, members }: Props) {
                 <span className="truncate text-sm font-medium">{mem.name}</span>
                 {mem.id === me && <span className="text-xs text-fg-subtle">({m.you})</span>}
                 {mem.id === host && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-accent/15 px-1.5 py-0.5 text-[11px] font-medium text-accent-text">
                     <Crown className="size-3" aria-hidden /> {m.host}
                   </span>
                 )}
@@ -181,24 +181,11 @@ function People({ client, me, host, members }: Props) {
               <MicOff className="size-4 text-fg-subtle" aria-label="Microphone off" />
             )}
             {isHost && mem.id !== me && (
-              <div className="flex gap-1 opacity-0 transition group-focus-within:opacity-100 group-hover:opacity-100">
-                <button
-                  onClick={() => client.makeHost(mem.id)}
-                  className="grid size-8 place-items-center rounded-full hover:bg-surface-3"
-                  aria-label={`${m.makeHost}: ${mem.name}`}
-                  title={m.makeHost}
-                >
-                  <Crown className="size-4" />
-                </button>
-                <button
-                  onClick={() => client.kick(mem.id)}
-                  className="grid size-8 place-items-center rounded-full text-danger hover:bg-surface-3"
-                  aria-label={`${m.remove}: ${mem.name}`}
-                  title={m.remove}
-                >
-                  <UserMinus className="size-4" />
-                </button>
-              </div>
+              <PersonActions
+                name={mem.name}
+                onMakeHost={() => client.makeHost(mem.id)}
+                onRemove={() => client.kick(mem.id)}
+              />
             )}
           </li>
         )
@@ -225,5 +212,54 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: 'md' | 'lg'
     >
       {name.slice(0, 1).toUpperCase()}
     </span>
+  )
+}
+
+/** Host actions for one person. Removing bans them from this link, so it asks first. */
+function PersonActions(p: { name: string; onMakeHost: () => void; onRemove: () => void }) {
+  const [confirming, setConfirming] = useState(false)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus()
+  }, [confirming])
+  if (confirming) {
+    return (
+      <div role="alert" className="flex basis-full flex-wrap items-center gap-2 text-sm">
+        <span className="min-w-0 flex-1">{m.removeConfirm(p.name)}</span>
+        <button
+          onClick={p.onRemove}
+          className="h-11 rounded-full bg-danger px-4 font-semibold text-white hover:brightness-110"
+        >
+          {m.remove} {p.name}
+        </button>
+        <button
+          ref={cancelRef}
+          onClick={() => setConfirming(false)}
+          className="h-11 rounded-full bg-surface-3 px-4 font-medium"
+        >
+          {m.cancel}
+        </button>
+      </div>
+    )
+  }
+  return (
+    <div className="flex gap-1">
+      <button
+        onClick={p.onMakeHost}
+        className="grid size-11 place-items-center rounded-full text-fg-muted hover:bg-surface-3 hover:text-fg"
+        aria-label={`${m.makeHost}: ${p.name}`}
+        title={m.makeHost}
+      >
+        <Crown className="size-4" />
+      </button>
+      <button
+        onClick={() => setConfirming(true)}
+        className="grid size-11 place-items-center rounded-full text-danger hover:bg-surface-3"
+        aria-label={`${m.remove}: ${p.name}`}
+        title={m.remove}
+      >
+        <UserMinus className="size-4" />
+      </button>
+    </div>
   )
 }

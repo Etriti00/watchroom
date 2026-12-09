@@ -16,10 +16,10 @@ test('friends see and hear each other, and status reflects the microphone', asyn
   const url = await startParty(host.page, 'Alex')
   await joinParty(guest.page, url, 'Sam')
 
-  const mic = host.page.getByRole('button', { name: 'Unmute microphone (M)' })
+  const mic = host.page.getByRole('button', { name: 'Microphone (M)', pressed: false })
   await expect(mic).toBeVisible({ timeout: 15_000 })
   await mic.click()
-  await host.page.getByRole('button', { name: 'Turn camera on (C)' }).click()
+  await host.page.getByRole('button', { name: 'Camera (C)', pressed: false }).click()
 
   // The guest sees the host's camera tile with live video.
   const tile = guest.page.getByRole('figure').filter({ hasText: 'Alex' })
@@ -38,7 +38,9 @@ test('friends see and hear each other, and status reflects the microphone', asyn
 
   // Keyboard shortcut M mutes again.
   await host.page.locator('body').press('m')
-  await expect(host.page.getByRole('button', { name: 'Unmute microphone (M)' })).toBeVisible()
+  await expect(
+    host.page.getByRole('button', { name: 'Microphone (M)', pressed: false }),
+  ).toBeVisible()
   await host.ctx.close()
   await guest.ctx.close()
 })

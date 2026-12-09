@@ -5,6 +5,12 @@ import { Landing } from './pages/Landing'
 import { ToastProvider } from './lib/toast'
 import './styles.css'
 
+// Follow the system color scheme, live.
+const scheme = window.matchMedia('(prefers-color-scheme: dark)')
+const applyScheme = () => document.documentElement.classList.toggle('dark', scheme.matches)
+applyScheme()
+scheme.addEventListener('change', applyScheme)
+
 // The room pulls in LiveKit and the players; keep the landing page light.
 const RoomPage = lazy(() => import('./pages/Room').then((x) => ({ default: x.RoomPage })))
 

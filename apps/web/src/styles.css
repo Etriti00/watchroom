@@ -18,6 +18,8 @@
   --color-accent: #ff6b4a;
   --color-accent-2: #ffb547;
   --color-accent-fg: #0b0b10;
+  /* Accent colored text (own name, host badge) that keeps 4.5:1 on surfaces. */
+  --color-accent-text: #ffb547;
 
   --color-success: #3ddc97;
   --color-warning: #ffcc4d;
@@ -83,7 +85,32 @@ html:not(.dark) {
   --color-fg-muted: #555566;
   --color-fg-subtle: #6b6b7c;
   --color-accent: #e0482a;
-  --color-accent-fg: #ffffff;
+  /* Dark text stays at least 4.8:1 across the whole brand gradient. */
+  --color-accent-fg: #0b0b10;
+  --color-accent-text: #b8391d;
+  --color-success: #0f7a4d;
+  --color-warning: #8a5800;
+  --color-danger: #c0234a;
+  --color-info: #1f5fb0;
+}
+
+/* The stage is a cinema screen: always dark, whatever the page theme. Mirrors the dark tokens. */
+html:not(.dark) .theater {
+  --color-bg: #0b0b10;
+  --color-surface: #14141c;
+  --color-surface-2: #1c1c27;
+  --color-surface-3: #262633;
+  --color-line: #2e2e3d;
+  --color-fg: #f4f4f7;
+  --color-fg-muted: #a4a4b5;
+  --color-fg-subtle: #8d8da0;
+  --color-accent: #ff6b4a;
+  --color-accent-text: #ffb547;
+  --color-success: #3ddc97;
+  --color-warning: #ffcc4d;
+  --color-danger: #ff5c7a;
+  --color-info: #6ab0ff;
+  color: var(--color-fg);
 }
 
 html,
