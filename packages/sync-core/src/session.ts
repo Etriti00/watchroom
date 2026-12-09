@@ -47,6 +47,8 @@ export class SyncSession {
   private timer: unknown = null
   private scheduled: unknown = null
   private ownActionUntil = 0
+  /** The play or pause we issued most recently: only that event is ours inside the window. */
+  private ownAction: 'play' | 'pause' | null = null
   /** Seek targets we issued ourselves, so their `seeked` events are not mistaken for user intent. */
   private ownSeeks: Array<{ ms: number; until: number }> = []
   private settleUntil = 0
@@ -100,17 +102,19 @@ export class SyncSession {
     this.settleUntil = this.ports.now() + SETTLE_AFTER_COMMAND_MS
     const target = this.expectedNow()
     const off = Math.abs(this.player.getPosition() - target)
-    this.markOwn()
+    this.markOwn(null)
     if (off > 40 && (st.playing ? off > this.seekTolerance() : true)) {
       await this.seekTo(target)
     }
     if (st.playing && this.player.isPaused()) {
+      this.markOwn('play')
       try {
         await this.player.play()
       } catch {
         this.ports.onAutoplayBlocked()
       }
     } else if (!st.playing && !this.player.isPaused()) {
+      this.markOwn('pause')
       this.player.pause()
       // Land exactly on the paused position after the pause takes effect.
       await this.seekTo(st.position)
@@ -136,8 +140,9 @@ export class SyncSession {
     return true
   }
 
-  private markOwn(): void {
+  private markOwn(action: 'play' | 'pause' | null): void {
     this.ownActionUntil = this.ports.now() + 700
+    this.ownAction = action
   }
 
   private onLocal(kind: 'pause' | 'play' | 'seeked'): void {
@@ -152,7 +157,8 @@ export class SyncSession {
       this.report(true)
       return
     }
-    if (this.ports.now() < this.ownActionUntil) return
+    // Only the play or pause we issued ourselves is ours; anything else in the window is the user.
+    if (this.ports.now() < this.ownActionUntil && kind === this.ownAction) return
     if (kind === 'pause' && st.playing) this.intent('pause', pos)
     else if (kind === 'play' && !st.playing) this.intent('play', pos)
     this.report(true)
@@ -198,7 +204,7 @@ export class SyncSession {
     const action = this.drift.step(this.player.getPosition(), this.expectedNow(), now)
     if (action.kind === 'rate') this.player.setRate(action.rate)
     else if (action.kind === 'seek') {
-      this.markOwn()
+      this.markOwn(null)
       this.settleUntil = now + SETTLE_AFTER_COMMAND_MS
       const t0 = this.ports.now()
       void Promise.resolve(this.seekTo(action.toMs)).then(() =>
