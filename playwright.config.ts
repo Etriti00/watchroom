@@ -15,7 +15,13 @@ export default defineConfig({
   projects: [
     { name: 'api', testDir: 'tests/api' },
     // Loads the built extension (pnpm --filter @watchroom/extension build) into persistent contexts.
-    { name: 'extension', testDir: 'tests/extension' },
+    {
+      name: 'extension',
+      testDir: 'tests/extension',
+      // Runs after the UI suite: both launch many browsers, and overlapping them starves the CPU
+      // enough to distort the sync latency measurements in either suite.
+      dependencies: ['ui'],
+    },
     {
       name: 'ui',
       testDir: 'tests/e2e',
