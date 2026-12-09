@@ -15,7 +15,10 @@ interface Props {
 export function SidePanel(p: Props) {
   const [tab, setTab] = useState<'chat' | 'people'>('chat')
   return (
-    <aside className="flex h-full min-h-0 flex-col border-l border-line bg-surface" aria-label="Party">
+    <aside
+      className="flex h-full min-h-0 flex-col border-l border-line bg-surface"
+      aria-label="Party"
+    >
       <div role="tablist" aria-label="Party panel" className="flex gap-1 border-b border-line p-2">
         {(['chat', 'people'] as const).map((t) => (
           <button
@@ -63,17 +66,28 @@ function Chat({ client, me, chat }: Props) {
 
   return (
     <>
-      <ol ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4" aria-live="polite" aria-label="Messages">
-        {chat.length === 0 && <li className="py-8 text-center text-sm text-fg-subtle">{m.noChat}</li>}
+      <ol
+        ref={listRef}
+        className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+        aria-live="polite"
+        aria-label="Messages"
+      >
+        {chat.length === 0 && (
+          <li className="py-8 text-center text-sm text-fg-subtle">{m.noChat}</li>
+        )}
         {chat.map((c) => (
           <li key={c.seq} className="animate-fade-in">
             <div className="flex items-baseline gap-2">
-              <span className={`text-sm font-semibold ${c.from === me ? 'text-accent-2' : 'text-fg'}`}>
+              <span
+                className={`text-sm font-semibold ${c.from === me ? 'text-accent-2' : 'text-fg'}`}
+              >
                 {c.name}
                 {c.from === me && <span className="sr-only"> ({m.you})</span>}
               </span>
               <time className="text-xs text-fg-subtle" dateTime={new Date(c.at).toISOString()}>
-                {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(c.at)}
+                {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(
+                  c.at,
+                )}
               </time>
             </div>
             {/* Rendered as a text node only. Never as HTML. */}
@@ -139,7 +153,10 @@ function People({ client, me, host, members }: Props) {
       {members.map((mem) => {
         const st = statusOf(mem)
         return (
-          <li key={mem.id} className="group flex items-center gap-3 rounded-control px-2 py-2 hover:bg-surface-2">
+          <li
+            key={mem.id}
+            className="group flex items-center gap-3 rounded-control px-2 py-2 hover:bg-surface-2"
+          >
             <Avatar name={mem.name} />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
@@ -202,7 +219,9 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: 'md' | 'lg'
       className={`grid shrink-0 place-items-center rounded-full font-semibold text-white ${
         size === 'lg' ? 'size-14 text-xl' : 'size-9 text-sm'
       }`}
-      style={{ background: `linear-gradient(135deg, hsl(${hue} 70% 50%), hsl(${(hue! + 40) % 360} 70% 45%))` }}
+      style={{
+        background: `linear-gradient(135deg, hsl(${hue} 70% 50%), hsl(${(hue! + 40) % 360} 70% 45%))`,
+      }}
     >
       {name.slice(0, 1).toUpperCase()}
     </span>

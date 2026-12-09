@@ -35,7 +35,12 @@ export async function detectExtension(): Promise<string | null> {
   return r?.type === 'ext.pong' ? r.version : null
 }
 
-export async function bindExtension(args: { roomId: string; name: string; token: string; wsUrl: string }) {
+export async function bindExtension(args: {
+  roomId: string
+  name: string
+  token: string
+  wsUrl: string
+}) {
   const r = await request({ type: 'ext.bindRoom', ...args }, 'ext.bound', 2000)
   return r !== null
 }

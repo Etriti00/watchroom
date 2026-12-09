@@ -25,12 +25,16 @@ test('friends see and hear each other, and status reflects the microphone', asyn
   const tile = guest.page.getByRole('figure').filter({ hasText: 'Alex' })
   await expect(tile.locator('video')).toBeVisible({ timeout: 15_000 })
   await expect
-    .poll(() => tile.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 })
+    .poll(() => tile.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), {
+      timeout: 15_000,
+    })
     .toBeGreaterThan(0)
 
   // The microphone state shows up in the people list.
   await guest.page.getByRole('tab', { name: /People/ }).click()
-  await expect(guest.page.getByRole('list', { name: 'People' }).getByLabel('Microphone on')).toBeVisible()
+  await expect(
+    guest.page.getByRole('list', { name: 'People' }).getByLabel('Microphone on'),
+  ).toBeVisible()
 
   // Keyboard shortcut M mutes again.
   await host.page.locator('body').press('m')
@@ -52,9 +56,13 @@ test('a host shares a browser tab and the guest watches it live', async ({ brows
   await expect(share).toBeEnabled({ timeout: 15_000 })
   await host.page.bringToFront()
   await share.click()
-  await expect(host.page.getByRole('heading', { name: 'You are sharing a tab' })).toBeVisible({ timeout: 15_000 })
+  await expect(host.page.getByRole('heading', { name: 'You are sharing a tab' })).toBeVisible({
+    timeout: 15_000,
+  })
   const tv = guest.page.getByTestId('tab-video')
-  await expect.poll(() => tv.evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 }).toBeGreaterThan(0)
+  await expect
+    .poll(() => tv.evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 })
+    .toBeGreaterThan(0)
   await host.ctx.close()
   await guest.ctx.close()
 })

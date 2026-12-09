@@ -10,7 +10,10 @@ export function CallTiles({ tiles, members }: { tiles: CallTile[]; members: Memb
   const visible = tiles.filter((t) => t.camera || t.speaking || t.micOn).slice(0, 8)
   if (visible.length === 0) return null
   return (
-    <div className="flex gap-2 overflow-x-auto border-b border-line bg-surface p-2" aria-label="Call">
+    <div
+      className="flex gap-2 overflow-x-auto border-b border-line bg-surface p-2"
+      aria-label="Call"
+    >
       {visible.map((t) => (
         <Tile key={t.identity} tile={t} name={names.get(t.identity) ?? 'Guest'} />
       ))}
@@ -35,7 +38,13 @@ function Tile({ tile, name }: { tile: CallTile; name: string }) {
       }`}
     >
       {tile.camera ? (
-        <video ref={ref} muted={tile.isLocal} autoPlay playsInline className={`h-full w-full object-cover ${tile.isLocal ? '-scale-x-100' : ''}`} />
+        <video
+          ref={ref}
+          muted={tile.isLocal}
+          autoPlay
+          playsInline
+          className={`h-full w-full object-cover ${tile.isLocal ? '-scale-x-100' : ''}`}
+        />
       ) : (
         <div className="grid h-full place-items-center">
           <Avatar name={name} size="lg" />

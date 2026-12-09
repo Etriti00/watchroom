@@ -92,7 +92,7 @@ export function useCall(client: RoomClient, enabled: boolean) {
     }
     let cancelled = false
     setState((s) => ({ ...s, status: 'connecting' }))
-    const off = client.onLiveKit(async ({ url, token }) => {
+    const connect = async ({ url, token }: { url: string; token: string }) => {
       if (cancelled || roomRef.current) return
       const room = new Room({ adaptiveStream: true, dynacast: true })
       roomRef.current = room
@@ -136,7 +136,9 @@ export function useCall(client: RoomClient, enabled: boolean) {
         roomRef.current = null
         setState((s) => ({ ...s, status: 'error' }))
       }
-    })
+    }
+    // connect() handles its own failures by moving the call to the error state.
+    const off = client.onLiveKit((grant) => void connect(grant))
     client.requestLiveKit()
     return () => {
       cancelled = true
@@ -152,7 +154,10 @@ export function useCall(client: RoomClient, enabled: boolean) {
       if (!room) return
       try {
         if (kind === 'mic') await room.localParticipant.setMicrophoneEnabled(on)
-        else await room.localParticipant.setCameraEnabled(on, { resolution: { width: 640, height: 360 } })
+        else
+          await room.localParticipant.setCameraEnabled(on, {
+            resolution: { width: 640, height: 360 },
+          })
         refresh()
         const lp = room.localParticipant
         client.voice(lp.isMicrophoneEnabled, lp.isCameraEnabled)
@@ -170,7 +175,12 @@ export function useCall(client: RoomClient, enabled: boolean) {
       try {
         await room.localParticipant.setScreenShareEnabled(
           on,
-          { audio: true, video: { displaySurface: 'browser' }, contentHint: 'motion', selfBrowserSurface: 'exclude' },
+          {
+            audio: true,
+            video: { displaySurface: 'browser' },
+            contentHint: 'motion',
+            selfBrowserSurface: 'exclude',
+          },
           { videoEncoding: { maxBitrate: 4_000_000, maxFramerate: 30 } },
         )
         refresh()

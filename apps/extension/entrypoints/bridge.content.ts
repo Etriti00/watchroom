@@ -11,12 +11,16 @@ export default defineContentScript({
   runAt: 'document_start',
   main() {
     window.addEventListener('message', (ev: MessageEvent) => {
-      if (ev.source !== window || ev.origin !== location.origin || !APP_ORIGINS.includes(ev.origin)) return
+      if (ev.source !== window || ev.origin !== location.origin || !APP_ORIGINS.includes(ev.origin))
+        return
       const data = ev.data as { source?: unknown; payload?: unknown } | null
       if (!data || data.source !== BRIDGE_SOURCE_APP) return
-      void browser.runtime.sendMessage({ kind: 'bridge', payload: data.payload }).then((reply) => {
-        if (reply) window.postMessage({ source: BRIDGE_SOURCE_EXT, payload: reply }, location.origin)
-      })
+      void browser.runtime
+        .sendMessage({ kind: 'bridge', payload: data.payload })
+        .then((reply: unknown) => {
+          if (reply)
+            window.postMessage({ source: BRIDGE_SOURCE_EXT, payload: reply }, location.origin)
+        })
     })
   },
 })

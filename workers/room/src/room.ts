@@ -124,7 +124,7 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(now + UNCLAIMED_TTL_MS)
   }
 
-  async info(): Promise<RoomInfo | null> {
+  info(): RoomInfo | null {
     if (!this.meta) return null
     const host = this.meta.hostMemberId ? this.members.get(this.meta.hostMemberId) : undefined
     return {

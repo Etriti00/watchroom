@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "pnpm -r --parallel --filter ./apps/web --filter ./workers/room dev",
     "build": "pnpm -r build",
-    "typecheck": "pnpm -r typecheck",
+    "typecheck": "pnpm -r typecheck && tsc -p .",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
@@ -21,10 +21,14 @@
     "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.65.2",
+    "@types/node": "^22.20.7",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "@watchroom/protocol": "workspace:*",
     "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.0",
     "prettier": "^3.10.2",
-    "typescript": "^7.0.2",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
     "typescript-eslint": "^8.75.0",
     "vitest": "^5.1.2"
   }

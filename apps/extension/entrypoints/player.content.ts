@@ -23,7 +23,9 @@ export default defineContentScript({
 
     const check = async () => {
       if (started || ctx.isInvalid) return
-      const raw: unknown = await browser.runtime.sendMessage({ kind: 'getBinding' }).catch(() => null)
+      const raw: unknown = await browser.runtime
+        .sendMessage({ kind: 'getBinding' })
+        .catch(() => null)
       const b = Binding.safeParse(raw)
       if (!b.success) {
         overlay?.destroy()
@@ -37,7 +39,8 @@ export default defineContentScript({
           onReact: (e) => client?.react(e),
           onOpenTitle: () => {
             const mid = client?.getSnapshot().playback.mediaId
-            if (mid && urlForMediaId(mid)) void browser.runtime.sendMessage({ kind: 'openTitle', mediaId: mid })
+            if (mid && urlForMediaId(mid))
+              void browser.runtime.sendMessage({ kind: 'openTitle', mediaId: mid })
           },
         })
         overlay.showPill()
@@ -52,7 +55,9 @@ export default defineContentScript({
       const id = site.contentId(u)
       const mediaId = id ? mediaIdFor(site, id) : null
       if (!mediaId || !id) return null
-      const title = document.title.replace(/\s*[-|]\s*(YouTube|Netflix|Disney\+|Prime Video|Hulu|Max|Crunchyroll)\s*$/i, '').trim()
+      const title = document.title
+        .replace(/\s*[-|]\s*(YouTube|Netflix|Disney\+|Prime Video|Hulu|Max|Crunchyroll)\s*$/i, '')
+        .trim()
       return {
         mediaId,
         source: { kind: 'site', site: site.id, url: site.canonicalUrl(id) },
@@ -96,10 +101,17 @@ export default defineContentScript({
         const roomHasSiteTitle = roomMedia !== null && urlForMediaId(roomMedia) !== null
         // Load this tab's title when the room has none yet, or when we moved on to a new
         // episode while in sync. Never override another member's title just by joining.
-        const shouldLoad = mine && roomMedia !== mine.mediaId && c.canControl && (!roomHasSiteTitle || navigatedWhileSynced)
+        const shouldLoad =
+          mine &&
+          roomMedia !== mine.mediaId &&
+          c.canControl &&
+          (!roomHasSiteTitle || navigatedWhileSynced)
         if (shouldLoad) {
           navigatedWhileSynced = false
-          c.load({ mediaId: mine.mediaId, title: mine.title, source: mine.source }, Math.round(adapter.getPosition()))
+          c.load(
+            { mediaId: mine.mediaId, title: mine.title, source: mine.source },
+            Math.round(adapter.getPosition()),
+          )
           return
         }
         const matches = mine !== null && roomMedia === mine.mediaId
@@ -138,7 +150,7 @@ export default defineContentScript({
       c.connect()
 
       // Single page apps change titles without reloading; check cheaply once a second.
-      ctx.setInterval(async () => {
+      const onNavigate = async () => {
         if (location.href === lastHref) return
         lastHref = location.href
         navigatedWhileSynced = bound !== null
@@ -150,7 +162,8 @@ export default defineContentScript({
           adapter = new SiteAdapter(site, v)
         }
         reconcile()
-      }, 1000)
+      }
+      ctx.setInterval(() => void onNavigate(), 1000)
 
       document.addEventListener('visibilitychange', () => {
         c.presence(document.hidden)

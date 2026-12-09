@@ -52,7 +52,11 @@ export interface OverlayHandlers {
   onOpenTitle(): void
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag)
   if (cls) e.className = cls
   if (text !== undefined) e.textContent = text
@@ -64,7 +68,9 @@ export class Overlay {
   private host = document.createElement('watchroom-overlay')
   // Closed so the streaming site's own scripts cannot read party chat. Only the E2E build
   // opens it, because Playwright cannot reach into closed shadow roots.
-  private root = this.host.attachShadow({ mode: import.meta.env.MODE === 'e2e' ? 'open' : 'closed' })
+  private root = this.host.attachShadow({
+    mode: import.meta.env.MODE === 'e2e' ? 'open' : 'closed',
+  })
   private wrap = el('div', 'wrap')
   private pill = el('button', 'pill', '▶  Watch with your party')
   private panel = el('div', 'panel hidden')
@@ -142,7 +148,12 @@ export class Overlay {
 
   private setCollapsed(v: boolean): void {
     this.collapsed = v
-    for (const c of [this.people, this.list, this.panel.querySelector('.react'), this.panel.querySelector('form')]) {
+    for (const c of [
+      this.people,
+      this.list,
+      this.panel.querySelector('.react'),
+      this.panel.querySelector('form'),
+    ]) {
       c?.classList.toggle('hidden', v)
     }
   }
@@ -163,7 +174,10 @@ export class Overlay {
   }
 
   setMembers(members: Member[]): void {
-    this.people.textContent = members.length === 1 ? 'Just you so far' : `${members.length} watching: ${members.map((x) => x.name).join(', ')}`
+    this.people.textContent =
+      members.length === 1
+        ? 'Just you so far'
+        : `${members.length} watching: ${members.map((x) => x.name).join(', ')}`
   }
 
   setWrongTitle(on: boolean): void {
@@ -175,7 +189,10 @@ export class Overlay {
     this.list.replaceChildren(
       ...recent.map((c) => {
         const li = el('li')
-        li.append(el('span', `name${c.from === me ? ' me' : ''}`, c.name), el('div', 'text', c.text))
+        li.append(
+          el('span', `name${c.from === me ? ' me' : ''}`, c.name),
+          el('div', 'text', c.text),
+        )
         return li
       }),
     )

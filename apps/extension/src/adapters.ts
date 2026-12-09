@@ -3,10 +3,15 @@ import type { PlayerAdapter, PlayerEvent, RateCapability } from '@watchroom/sync
 import type { SiteDef } from './sites'
 
 /** Wait for the main video element of the page (largest one), without polling faster than needed. */
-export function waitForVideo(selector = 'video', timeoutMs = 15_000): Promise<HTMLVideoElement | null> {
+export function waitForVideo(
+  selector = 'video',
+  timeoutMs = 15_000,
+): Promise<HTMLVideoElement | null> {
   const pick = () => {
     const all = [...document.querySelectorAll<HTMLVideoElement>(selector)]
-    return all.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] ?? null
+    return (
+      all.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] ?? null
+    )
   }
   const found = pick()
   if (found) return Promise.resolve(found)
@@ -49,7 +54,9 @@ function mainWorldSeek(ms: number): Promise<boolean> {
       resolve(parsed.ok === true)
     }
     document.addEventListener('watchroom:reply', onReply)
-    document.dispatchEvent(new CustomEvent('watchroom:cmd', { detail: JSON.stringify({ id, op: 'seek', ms }) }))
+    document.dispatchEvent(
+      new CustomEvent('watchroom:cmd', { detail: JSON.stringify({ id, op: 'seek', ms }) }),
+    )
     setTimeout(() => {
       document.removeEventListener('watchroom:reply', onReply)
       resolve(false)

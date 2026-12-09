@@ -36,7 +36,11 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             <span
               aria-hidden
               className={`size-2 rounded-full ${
-                t.tone === 'success' ? 'bg-success' : t.tone === 'warning' ? 'bg-warning' : 'bg-info'
+                t.tone === 'success'
+                  ? 'bg-success'
+                  : t.tone === 'warning'
+                    ? 'bg-warning'
+                    : 'bg-info'
               }`}
             />
             {t.text}

@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from 'react'
 import { Link, useParams } from 'react-router'
 import { Check, Copy, Loader2, Settings as SettingsIcon, WifiOff, X } from 'lucide-react'
 import { RoomClient } from '@watchroom/client'
@@ -40,7 +48,12 @@ export function RoomPage() {
     if (saved && (claim || returning)) setName(saved)
   }, [claim, returning])
 
-  if (info === 'loading') return <Centered><Loader2 className="size-8 animate-spin text-fg-muted" aria-label={m.connecting} /></Centered>
+  if (info === 'loading')
+    return (
+      <Centered>
+        <Loader2 className="size-8 animate-spin text-fg-muted" aria-label={m.connecting} />
+      </Centered>
+    )
   if (info === null) return <Ended reason="not_found" />
   if (name === null) return <JoinCard info={info} onJoin={setName} />
   return <LiveRoom roomId={roomId} name={name} claim={claim} />
@@ -61,9 +74,14 @@ function JoinCard({ info, onJoin }: { info: RoomInfo; onJoin: (name: string) => 
   }
   return (
     <Centered>
-      <form onSubmit={submit} className="animate-pop w-full max-w-sm rounded-card border border-line bg-surface p-8 shadow-float">
+      <form
+        onSubmit={submit}
+        className="animate-pop w-full max-w-sm rounded-card border border-line bg-surface p-8 shadow-float"
+      >
         <Logo />
-        <h1 className="mt-6 text-2xl font-semibold">{info.hostName ? m.hostedBy(info.hostName) : 'Join the party'}</h1>
+        <h1 className="mt-6 text-2xl font-semibold">
+          {info.hostName ? m.hostedBy(info.hostName) : 'Join the party'}
+        </h1>
         <p className="mt-1 text-sm text-fg-muted">{m.joiningAs(info.memberCount)}</p>
         <label htmlFor="name" className="mt-6 mb-1.5 block text-sm font-medium">
           {m.yourName}
@@ -83,7 +101,10 @@ function JoinCard({ info, onJoin }: { info: RoomInfo; onJoin: (name: string) => 
         <p id="name-help" className={`mt-1.5 text-sm ${error ? 'text-danger' : 'text-fg-subtle'}`}>
           {error ?? m.nameHelp}
         </p>
-        <button type="submit" className="mt-6 h-12 w-full rounded-full font-semibold text-accent-fg brand-gradient shadow-glow">
+        <button
+          type="submit"
+          className="mt-6 h-12 w-full rounded-full font-semibold text-accent-fg brand-gradient shadow-glow"
+        >
           {m.joinParty}
         </button>
       </form>
@@ -91,7 +112,15 @@ function JoinCard({ info, onJoin }: { info: RoomInfo; onJoin: (name: string) => 
   )
 }
 
-function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim: string | undefined }) {
+function LiveRoom({
+  roomId,
+  name,
+  claim,
+}: {
+  roomId: string
+  name: string
+  claim: string | undefined
+}) {
   const toast = useToast()
   const client = useMemo(
     () =>
@@ -151,7 +180,8 @@ function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim
   const kind = snap.playback.source?.kind
   useEffect(() => {
     if (snap.phase !== 'live') return
-    if (kind === undefined || kind === 'site') client.status('no_player', 'in_sync', 0, Math.round(client.clock.rtt))
+    if (kind === undefined || kind === 'site')
+      client.status('no_player', 'in_sync', 0, Math.round(client.clock.rtt))
   }, [client, kind, snap.phase])
 
   // Errors from the server, in plain language.
@@ -189,15 +219,22 @@ function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim
     if (!canControl) return toast(m.onlyHost, 'warning')
     const ok = await call.shareTab(true)
     if (ok && call.identity) {
-      client.load({ mediaId: `livekit:${call.identity}`, title: `${name}'s tab`, source: { kind: 'tab' } })
+      client.load({
+        mediaId: `livekit:${call.identity}`,
+        title: `${name}'s tab`,
+        source: { kind: 'tab' },
+      })
     }
   }, [call, canControl, client, name, toast])
 
-  const useExtension = useCallback(async () => {
+  const connectExtension = useCallback(async () => {
     const token = client.memberToken
     if (!token) return
     const ok = await bindExtension({ roomId, name, token, wsUrl: wsUrl(roomId) })
-    toast(ok ? 'Extension connected. Open your title and click “Use this tab”.' : m.extensionMissing, ok ? 'success' : 'warning')
+    toast(
+      ok ? 'Extension connected. Open your title and click “Use this tab”.' : m.extensionMissing,
+      ok ? 'success' : 'warning',
+    )
   }, [client, name, roomId, toast])
 
   const fullscreen = useCallback(() => {
@@ -236,7 +273,9 @@ function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim
       <header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
         <Logo compact />
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">{snap.playback.mediaTitle ?? 'New party'}</p>
+          <p className="truncate text-sm font-semibold">
+            {snap.playback.mediaTitle ?? 'New party'}
+          </p>
           <ConnectionLabel phase={snap.phase} />
         </div>
         <CopyInvite roomId={roomId} />
@@ -273,7 +312,7 @@ function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim
                 onShareTab={() => void shareTab()}
                 callReady={call.state.status === 'connected'}
                 extension={extension}
-                onUseExtension={() => void useExtension()}
+                onUseExtension={() => void connectExtension()}
                 memberCount={snap.members.length}
               />
             )}
@@ -286,7 +325,10 @@ function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim
               <Banner tone="info">
                 <Loader2 className="size-4 animate-spin" aria-hidden /> {m.waitingFor(waitingNames)}
                 {isHost && (
-                  <button onClick={() => client.skipWaiting()} className="ml-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold hover:bg-white/25">
+                  <button
+                    onClick={() => client.skipWaiting()}
+                    className="ml-2 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold hover:bg-white/25"
+                  >
                     {m.skipWaiting}
                   </button>
                 )}
@@ -314,7 +356,13 @@ function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim
           />
         </main>
         <div className="h-[45vh] min-h-0 lg:h-auto">
-          <SidePanel client={client} me={snap.me} host={snap.host} members={snap.members} chat={snap.chat} />
+          <SidePanel
+            client={client}
+            me={snap.me}
+            host={snap.host}
+            members={snap.members}
+            chat={snap.chat}
+          />
         </div>
       </div>
       {settingsOpen && snap.settings && (
@@ -341,7 +389,10 @@ function useShortcuts(a: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
-      if (t && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName))) {
+      if (
+        t &&
+        (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName))
+      ) {
         if (!(t.tagName === 'BUTTON' && e.key !== ' ' && e.key !== 'Enter')) return
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return
@@ -408,7 +459,11 @@ function CopyInvite({ roomId }: { roomId: string }) {
       }}
       className="inline-flex h-10 items-center gap-2 rounded-full bg-surface-2 px-4 text-sm font-medium hover:bg-surface-3"
     >
-      {done ? <Check className="size-4 text-success" aria-hidden /> : <Copy className="size-4" aria-hidden />}
+      {done ? (
+        <Check className="size-4 text-success" aria-hidden />
+      ) : (
+        <Copy className="size-4" aria-hidden />
+      )}
       <span className="hidden sm:inline">{m.copyInvite}</span>
       <span className="sr-only sm:hidden">{m.copyInvite}</span>
     </button>
@@ -441,7 +496,11 @@ function SettingsDialog({
         <h2 id="settings-title" className="text-lg font-semibold">
           {m.settings}
         </h2>
-        <button onClick={onClose} aria-label="Close" className="grid size-9 place-items-center rounded-full hover:bg-surface-2">
+        <button
+          onClick={onClose}
+          aria-label="Close"
+          className="grid size-9 place-items-center rounded-full hover:bg-surface-2"
+        >
           <X className="size-5" />
         </button>
       </div>
@@ -468,21 +527,46 @@ function SettingsDialog({
             ))}
           </div>
         </fieldset>
-        <Toggle label={m.lockParty} help={m.lockHelp} checked={settings.locked} onChange={(v) => onChange({ locked: v })} />
-        <Toggle label={m.waitForBuffering} checked={settings.waitForBuffering} onChange={(v) => onChange({ waitForBuffering: v })} />
+        <Toggle
+          label={m.lockParty}
+          help={m.lockHelp}
+          checked={settings.locked}
+          onChange={(v) => onChange({ locked: v })}
+        />
+        <Toggle
+          label={m.waitForBuffering}
+          checked={settings.waitForBuffering}
+          onChange={(v) => onChange({ waitForBuffering: v })}
+        />
       </div>
     </dialog>
   )
 }
 
-function Toggle({ label, help, checked, onChange }: { label: string; help?: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Toggle({
+  label,
+  help,
+  checked,
+  onChange,
+}: {
+  label: string
+  help?: string
+  checked: boolean
+  onChange: (v: boolean) => void
+}) {
   return (
     <label className="flex cursor-pointer items-start justify-between gap-4">
       <span>
         <span className="block text-sm font-medium">{label}</span>
         {help && <span className="mt-0.5 block text-sm text-fg-subtle">{help}</span>}
       </span>
-      <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
+      <input
+        type="checkbox"
+        role="switch"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="peer sr-only"
+      />
       <span
         aria-hidden
         className="relative mt-0.5 h-6 w-11 shrink-0 rounded-full bg-surface-3 transition peer-checked:bg-accent peer-focus-visible:outline-2 peer-focus-visible:outline-accent-2 after:absolute after:top-0.5 after:left-0.5 after:size-5 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5"
@@ -511,7 +595,10 @@ function Ended({ reason }: { reason: keyof typeof m.ended }) {
       <div className="animate-pop max-w-sm text-center">
         <Logo />
         <h1 className="mt-6 text-2xl font-semibold">{m.ended[reason]}</h1>
-        <Link to="/" className="mt-6 inline-flex h-12 items-center rounded-full px-6 font-semibold text-accent-fg brand-gradient">
+        <Link
+          to="/"
+          className="mt-6 inline-flex h-12 items-center rounded-full px-6 font-semibold text-accent-fg brand-gradient"
+        >
           {m.startNew}
         </Link>
       </div>

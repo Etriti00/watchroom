@@ -121,7 +121,8 @@ app.get('/v1/rooms/:id/ws', async (c) => {
     return problem(403, 'Origin not allowed', rid)
   }
   const ip = c.req.header('cf-connecting-ip') ?? 'local'
-  if (ipAllowed(ip, 'ws', 30, 15, rateScale(c.env))) return problem(429, 'Too many connections', rid)
+  if (ipAllowed(ip, 'ws', 30, 15, rateScale(c.env)))
+    return problem(429, 'Too many connections', rid)
   const id = c.req.param('id')
   if (!RoomId.safeParse(id).success) return problem(404, 'Party not found', rid)
   return c.env.ROOM.get(c.env.ROOM.idFromName(id)).fetch(c.req.raw)

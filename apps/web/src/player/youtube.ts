@@ -68,7 +68,14 @@ export class YouTubeAdapter implements PlayerAdapter {
       a.player = new YT.Player(el, {
         videoId,
         host: 'https://www.youtube-nocookie.com',
-        playerVars: { controls: 0, disablekb: 1, modestbranding: 1, rel: 0, playsinline: 1, iv_load_policy: 3 },
+        playerVars: {
+          controls: 0,
+          disablekb: 1,
+          modestbranding: 1,
+          rel: 0,
+          playsinline: 1,
+          iv_load_policy: 3,
+        },
         events: {
           onReady: () => resolve(),
           onStateChange: (e) => a.onState(e.data),

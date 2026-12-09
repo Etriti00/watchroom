@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ExternalLink, Link2, MonitorUp, Puzzle, Sparkles, Users } from 'lucide-react'
-import { classifyUrl, type MediaSource, type PlaybackState, type Reaction } from '@watchroom/protocol'
+import {
+  classifyUrl,
+  type MediaSource,
+  type PlaybackState,
+  type Reaction,
+} from '@watchroom/protocol'
 import { Html5Adapter, bindPlayer, mediaIdForUrl, type RoomClient } from '@watchroom/client'
 import type { PlayerAdapter } from '@watchroom/sync-core'
 import type { VideoTrack, RemoteTrack } from 'livekit-client'
@@ -101,7 +106,10 @@ function UrlPlayer(p: StageProps & { source: Extract<MediaSource, { kind: 'url' 
       const video = videoRef.current
       if (!video || !allowed) return null
       const isHls = /\.m3u8($|\?)/i.test(p.source.url)
-      const Hls = isHls && !video.canPlayType('application/vnd.apple.mpegurl') ? (await import('hls.js')).default : null
+      const Hls =
+        isHls && !video.canPlayType('application/vnd.apple.mpegurl')
+          ? (await import('hls.js')).default
+          : null
       if (Hls?.isSupported()) {
         const hls = new Hls({ lowLatencyMode: false })
         hls.on(Hls.Events.ERROR, (_e, d) => d.fatal && setError(true))
@@ -226,7 +234,13 @@ function TabView(p: StageProps) {
   if (!p.screen) return <Card>{m.connecting}…</Card>
   return (
     <>
-      <video ref={ref} className="h-full w-full object-contain" autoPlay playsInline data-testid="tab-video" />
+      <video
+        ref={ref}
+        className="h-full w-full object-contain"
+        autoPlay
+        playsInline
+        data-testid="tab-video"
+      />
       <audio ref={audioRef} autoPlay />
     </>
   )
@@ -254,13 +268,20 @@ const SITE_HOSTS = [
   'crunchyroll.com',
 ]
 
-function SitePanel({ source, title }: { source: Extract<MediaSource, { kind: 'site' }>; title: string | null }) {
+function SitePanel({
+  source,
+  title,
+}: {
+  source: Extract<MediaSource, { kind: 'site' }>
+  title: string | null
+}) {
   const name = SITE_NAMES[source.site] ?? source.site
   let safeUrl: string | null = null
   try {
     const u = new URL(source.url)
     const host = u.hostname.replace(/^www\./, '')
-    if (u.protocol === 'https:' && SITE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))) safeUrl = u.toString()
+    if (u.protocol === 'https:' && SITE_HOSTS.some((h) => host === h || host.endsWith(`.${h}`)))
+      safeUrl = u.toString()
   } catch {
     safeUrl = null
   }
@@ -303,7 +324,8 @@ function SourcePicker(p: StageProps) {
       p.client.load({ mediaId: `youtube:${c.videoId}`, title: 'YouTube video', source: c })
     } else if (c.kind === 'url') {
       consent.grant(p.roomId, new URL(c.url).origin)
-      const name = decodeURIComponent(new URL(c.url).pathname.split('/').pop() ?? '') || new URL(c.url).host
+      const name =
+        decodeURIComponent(new URL(c.url).pathname.split('/').pop() ?? '') || new URL(c.url).host
       p.client.load({ mediaId: await mediaIdForUrl(c.url), title: name.slice(0, 120), source: c })
     }
   }
@@ -329,7 +351,10 @@ function SourcePicker(p: StageProps) {
         <h2 className="text-center text-2xl font-semibold">{m.pickTitle}</h2>
         <p className="mt-1 text-center text-fg-muted">{m.pickBody}</p>
         <form onSubmit={submit} className="mt-8">
-          <label htmlFor="source-url" className="mb-1.5 flex items-center gap-2 text-sm font-medium">
+          <label
+            htmlFor="source-url"
+            className="mb-1.5 flex items-center gap-2 text-sm font-medium"
+          >
             <Link2 className="size-4" aria-hidden /> {m.pasteLink}
           </label>
           <div className="flex gap-2">
@@ -344,11 +369,17 @@ function SourcePicker(p: StageProps) {
               aria-invalid={err !== null}
               className="h-12 min-w-0 flex-1 rounded-control border border-line bg-surface px-4 outline-none focus:border-accent"
             />
-            <button type="submit" className="h-12 rounded-control px-6 font-semibold text-accent-fg brand-gradient">
+            <button
+              type="submit"
+              className="h-12 rounded-control px-6 font-semibold text-accent-fg brand-gradient"
+            >
               {m.play}
             </button>
           </div>
-          <p id="source-help" className={`mt-1.5 text-sm ${err ? 'text-danger' : 'text-fg-subtle'}`}>
+          <p
+            id="source-help"
+            className={`mt-1.5 text-sm ${err ? 'text-danger' : 'text-fg-subtle'}`}
+          >
             {err ?? m.pasteHelp}
           </p>
         </form>
@@ -360,7 +391,9 @@ function SourcePicker(p: StageProps) {
           >
             <MonitorUp className="size-5 text-accent" aria-hidden />
             <span className="mt-2 block font-semibold">{m.shareTab}</span>
-            <span className="mt-1 block text-sm text-fg-muted">{p.callReady ? m.shareTabHelp : m.callUnavailable}</span>
+            <span className="mt-1 block text-sm text-fg-muted">
+              {p.callReady ? m.shareTabHelp : m.callUnavailable}
+            </span>
           </button>
           <button
             onClick={() => (p.extension ? p.onUseExtension() : toast(m.extensionMissing, 'info'))}

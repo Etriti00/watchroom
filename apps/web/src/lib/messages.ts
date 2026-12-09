@@ -37,9 +37,11 @@ export const m = {
   pasteHelp: 'YouTube, .mp4, .webm or .m3u8 links work. The link must be https.',
   play: 'Play',
   shareTab: 'Share a browser tab',
-  shareTabHelp: 'Stream any tab to the party. Copy protected sites like Netflix show black, use the extension for those.',
+  shareTabHelp:
+    'Stream any tab to the party. Copy protected sites like Netflix show black, use the extension for those.',
   useSites: 'Watch Netflix, YouTube and more on your own accounts',
-  useSitesHelp: 'Everyone plays the title on their own account and the Watchroom extension keeps you in sync.',
+  useSitesHelp:
+    'Everyone plays the title on their own account and the Watchroom extension keeps you in sync.',
   extensionMissing: 'Install the Watchroom extension to sync streaming sites.',
   extensionReady: 'Extension connected. Open the title in another tab and click “Use this tab”.',
   playingOnSite: (site: string) => `Playing on ${site}`,
@@ -75,7 +77,8 @@ export const m = {
   camOn: 'Turn camera off (C)',
   camOff: 'Turn camera on (C)',
   callUnavailable: 'Voice and video are unavailable. Chat and playback still work.',
-  mediaDenied: 'Your browser blocked the camera or microphone. Allow it from the address bar, then try again.',
+  mediaDenied:
+    'Your browser blocked the camera or microphone. Allow it from the address bar, then try again.',
   fullscreen: 'Fullscreen (F)',
   volume: 'Volume',
   shortcuts: 'Keyboard shortcuts',

@@ -25,9 +25,7 @@ export const DEFAULT_DRIFT: DriftConfig = {
 }
 
 export type DriftAction =
-  | { kind: 'none' }
-  | { kind: 'rate'; rate: number }
-  | { kind: 'seek'; toMs: number }
+  { kind: 'none' } | { kind: 'rate'; rate: number } | { kind: 'seek'; toMs: number }
 
 /**
  * Per client drift controller. Positive drift means the local player is ahead.
@@ -87,7 +85,10 @@ export class DriftController {
       return { kind: 'rate', rate: 1 }
     }
     this.correcting = true
-    const adj = Math.max(-this.cfg.rateSpan, Math.min(this.cfg.rateSpan, drift / this.cfg.rateGainMs))
+    const adj = Math.max(
+      -this.cfg.rateSpan,
+      Math.min(this.cfg.rateSpan, drift / this.cfg.rateGainMs),
+    )
     return { kind: 'rate', rate: 1 - adj }
   }
 

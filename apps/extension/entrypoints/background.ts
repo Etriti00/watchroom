@@ -18,7 +18,10 @@ function senderOrigin(sender: Browser.runtime.MessageSender): string | null {
   }
 }
 
-async function handleBridge(payload: unknown, origin: string | null): Promise<BridgeFromExtension | null> {
+async function handleBridge(
+  payload: unknown,
+  origin: string | null,
+): Promise<BridgeFromExtension | null> {
   // Only the bridge script running on our own app origin may bind rooms.
   if (!origin || !APP_ORIGINS.includes(origin)) return null
   const msg = BridgeToExtension.safeParse(payload)
@@ -53,7 +56,8 @@ export default defineBackground(() => {
       if (r.kind === 'getBinding') return getBinding()
       if (r.kind === 'openTitle') {
         const target = urlForMediaId(r.mediaId)
-        if (target && sender.tab?.id !== undefined) await browser.tabs.update(sender.tab.id, { url: target.url })
+        if (target && sender.tab?.id !== undefined)
+          await browser.tabs.update(sender.tab.id, { url: target.url })
         return null
       }
       return null
@@ -74,7 +78,7 @@ export default defineBackground(() => {
         ws?.close()
       }
     }
-    port.onMessage.addListener(async (raw) => {
+    const onFrame = async (raw: unknown) => {
       const f = PortFrame.safeParse(raw)
       if (!f.success) return
       if (f.data.type === 'open') {
@@ -85,13 +89,20 @@ export default defineBackground(() => {
         }
         ws = new WebSocket(binding.wsUrl)
         ws.onopen = () => send({ type: 'open' })
-        ws.onmessage = (ev) => typeof ev.data === 'string' && send({ type: 'message', data: ev.data })
+        ws.onmessage = (ev) =>
+          typeof ev.data === 'string' && send({ type: 'message', data: ev.data })
         ws.onclose = (ev) => send({ type: 'close', code: ev.code })
       } else if (f.data.type === 'message') {
         if (ws?.readyState === WebSocket.OPEN) ws.send(f.data.data)
       } else {
         ws?.close(f.data.code === 1000 ? 1000 : 4000)
       }
+    }
+    port.onMessage.addListener((raw) => {
+      onFrame(raw).catch((err: unknown) => {
+        console.error('[watchroom] relay frame failed', err)
+        send({ type: 'close', code: 1011 })
+      })
     })
     port.onDisconnect.addListener(() => ws?.close(1000))
   })

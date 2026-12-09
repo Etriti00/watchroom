@@ -6,7 +6,15 @@ import { chromium, expect, test, type BrowserContext, type Page } from '@playwri
 import { MEDIA_URL, joinParty, offsetP95, startParty, stubMediaHost } from '../fixtures/room'
 
 // The E2E build (open shadow root) lands in its own folder, apart from the sideload build.
-const EXT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'apps', 'extension', '.output', 'chrome-mv3-e2e')
+const EXT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '..',
+  '..',
+  'apps',
+  'extension',
+  '.output',
+  'chrome-mv3-e2e',
+)
 
 const YT_ID = 'dQw4w9WgXcQ'
 const YT_PAGE = `<!doctype html><title>Fixture clip - YouTube</title>
@@ -74,7 +82,15 @@ test.describe('extension', () => {
     const ctx = await launchWithExtension()
     let [sw] = ctx.serviceWorkers()
     sw ??= await ctx.waitForEvent('serviceworker')
-    const manifest = await sw.evaluate(() => chrome.runtime.getManifest())
+    const manifest = await sw.evaluate(() =>
+      (
+        globalThis as unknown as {
+          chrome: {
+            runtime: { getManifest(): { permissions?: string[]; host_permissions?: string[] } }
+          }
+        }
+      ).chrome.runtime.getManifest(),
+    )
     expect(manifest.permissions).toEqual(['storage'])
     expect(manifest.host_permissions ?? []).toEqual([])
     expect(JSON.stringify(manifest)).not.toContain('<all_urls>')

@@ -68,7 +68,9 @@ export const SITES: SiteDef[] = [
     id: 'max',
     name: 'Max',
     hosts: ['play.max.com', 'www.max.com', 'play.hbomax.com'],
-    contentId: (u) => u.pathname.match(/\/video\/watch\/([A-Za-z0-9-]+\/[A-Za-z0-9-]+)/)?.[1]?.replace('/', '.') ?? null,
+    contentId: (u) =>
+      u.pathname.match(/\/video\/watch\/([A-Za-z0-9-]+\/[A-Za-z0-9-]+)/)?.[1]?.replace('/', '.') ??
+      null,
     canonicalUrl: (id) => `https://play.max.com/video/watch/${id.replace('.', '/')}`,
     idPattern: /^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$/,
   },

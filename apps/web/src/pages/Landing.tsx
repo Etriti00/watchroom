@@ -30,7 +30,7 @@ export function Landing() {
       } catch {
         // Clipboard can be unavailable; the room shows a copy button.
       }
-      navigate(`/r/${room.roomId}`)
+      void navigate(`/r/${room.roomId}`)
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setNeedCode(true)
@@ -74,7 +74,10 @@ export function Landing() {
                   aria-invalid={codeError !== null}
                   className="h-12 w-full rounded-control border border-line bg-surface px-4 outline-none focus:border-accent"
                 />
-                <p id="code-help" className={`mt-1.5 text-sm ${codeError ? 'text-danger' : 'text-fg-subtle'}`}>
+                <p
+                  id="code-help"
+                  className={`mt-1.5 text-sm ${codeError ? 'text-danger' : 'text-fg-subtle'}`}
+                >
                   {codeError ?? m.partyCodeHelp}
                 </p>
               </div>
@@ -84,7 +87,11 @@ export function Landing() {
               disabled={busy}
               className="group inline-flex h-14 items-center justify-center gap-2.5 rounded-full px-8 text-lg font-semibold text-accent-fg brand-gradient shadow-glow transition hover:brightness-110 active:scale-[0.98] disabled:opacity-70"
             >
-              {busy ? <Loader2 className="size-5 animate-spin" aria-hidden /> : <Play className="size-5 fill-current" aria-hidden />}
+              {busy ? (
+                <Loader2 className="size-5 animate-spin" aria-hidden />
+              ) : (
+                <Play className="size-5 fill-current" aria-hidden />
+              )}
               {busy ? m.starting : m.startParty}
             </button>
             <p className="text-sm text-fg-subtle">No sign up. The invite link is copied for you.</p>
@@ -92,12 +99,31 @@ export function Landing() {
         </section>
         <section aria-label="Highlights" className="grid gap-4 sm:grid-cols-2">
           {[
-            { icon: Timer, title: 'Millisecond sync', body: 'A shared clock and gentle speed nudges keep every screen on the same frame.' },
-            { icon: Clapperboard, title: 'Bring any source', body: 'Netflix, YouTube, Disney+, video links, or any browser tab.' },
-            { icon: Video, title: 'Faces and voices', body: 'Camera tiles and voice chat right beside the movie.' },
-            { icon: MessageCircle, title: 'Chat and reactions', body: 'Throw a 🔥 on screen when the twist lands.' },
+            {
+              icon: Timer,
+              title: 'Millisecond sync',
+              body: 'A shared clock and gentle speed nudges keep every screen on the same frame.',
+            },
+            {
+              icon: Clapperboard,
+              title: 'Bring any source',
+              body: 'Netflix, YouTube, Disney+, video links, or any browser tab.',
+            },
+            {
+              icon: Video,
+              title: 'Faces and voices',
+              body: 'Camera tiles and voice chat right beside the movie.',
+            },
+            {
+              icon: MessageCircle,
+              title: 'Chat and reactions',
+              body: 'Throw a 🔥 on screen when the twist lands.',
+            },
           ].map(({ icon: Icon, title, body }) => (
-            <article key={title} className="rounded-card border border-line bg-surface/70 p-5 backdrop-blur">
+            <article
+              key={title}
+              className="rounded-card border border-line bg-surface/70 p-5 backdrop-blur"
+            >
               <Icon className="size-5 text-accent" aria-hidden />
               <h2 className="mt-3 font-semibold">{title}</h2>
               <p className="mt-1 text-sm text-fg-muted">{body}</p>

@@ -28,7 +28,7 @@ export class Html5Adapter implements PlayerAdapter {
     const onFrame = (_now: number, meta: { mediaTime: number }) => {
       if (this.disposed) return
       this.frameTime = { media: meta.mediaTime * 1000, at: performance.now() }
-      this.rvfcHandle = v.requestVideoFrameCallback!(onFrame)
+      this.rvfcHandle = v.requestVideoFrameCallback(onFrame)
     }
     this.rvfcHandle = v.requestVideoFrameCallback(onFrame)
   }

@@ -43,12 +43,18 @@ export const Token = z.string().regex(/^[A-Za-z0-9_-]{22}$/)
 export const MediaId = z
   .string()
   .max(200)
-  .regex(/^(netflix|disney|prime|hulu|max|crunchyroll|youtube|url|livekit|page):[A-Za-z0-9_.:-]{1,180}$/)
+  .regex(
+    /^(netflix|disney|prime|hulu|max|crunchyroll|youtube|url|livekit|page):[A-Za-z0-9_.:-]{1,180}$/,
+  )
 
 export const MediaSource = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('url'), url: z.string().url().max(LIMITS.url) }),
   z.object({ kind: z.literal('youtube'), videoId: z.string().regex(/^[A-Za-z0-9_-]{11}$/) }),
-  z.object({ kind: z.literal('site'), site: z.string().max(20), url: z.string().url().max(LIMITS.url) }),
+  z.object({
+    kind: z.literal('site'),
+    site: z.string().max(20),
+    url: z.string().url().max(LIMITS.url),
+  }),
   z.object({ kind: z.literal('tab') }),
 ])
 export type MediaSource = z.infer<typeof MediaSource>
@@ -76,7 +82,14 @@ export const Settings = z.object({
 })
 export type Settings = z.infer<typeof Settings>
 
-export const PlayerStatus = z.enum(['ready', 'buffering', 'seeking', 'ad', 'wrong_title', 'no_player'])
+export const PlayerStatus = z.enum([
+  'ready',
+  'buffering',
+  'seeking',
+  'ad',
+  'wrong_title',
+  'no_player',
+])
 export const SyncStatus = z.enum(['in_sync', 'behind', 'ahead', 'resyncing'])
 export type PlayerStatus = z.infer<typeof PlayerStatus>
 export type SyncStatus = z.infer<typeof SyncStatus>
@@ -127,7 +140,11 @@ export const ClientMessage = z.discriminatedUnion('t', [
     m: z
       .strictObject({
         mediaId: MediaId,
-        title: z.string().max(LIMITS.mediaTitle * 4).transform(cleanText).optional(),
+        title: z
+          .string()
+          .max(LIMITS.mediaTitle * 4)
+          .transform(cleanText)
+          .optional(),
         source: MediaSource,
       })
       .optional(),

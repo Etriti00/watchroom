@@ -17,7 +17,9 @@ export default defineContentScript({
   runAt: 'document_start',
   main() {
     const reply = (id: string, ok: boolean) =>
-      document.dispatchEvent(new CustomEvent('watchroom:reply', { detail: JSON.stringify({ id, ok }) }))
+      document.dispatchEvent(
+        new CustomEvent('watchroom:reply', { detail: JSON.stringify({ id, ok }) }),
+      )
 
     document.addEventListener('watchroom:cmd', (ev) => {
       const detail = (ev as CustomEvent<unknown>).detail
@@ -28,10 +30,20 @@ export default defineContentScript({
       } catch {
         return
       }
-      if (typeof cmd.id !== 'string' || cmd.op !== 'seek' || typeof cmd.ms !== 'number' || !Number.isFinite(cmd.ms)) return
+      if (
+        typeof cmd.id !== 'string' ||
+        cmd.op !== 'seek' ||
+        typeof cmd.ms !== 'number' ||
+        !Number.isFinite(cmd.ms)
+      )
+        return
       try {
         const w = window as unknown as {
-          netflix?: { appContext?: { state?: { playerApp?: { getAPI?: () => { videoPlayer?: NetflixVideoPlayer } } } } }
+          netflix?: {
+            appContext?: {
+              state?: { playerApp?: { getAPI?: () => { videoPlayer?: NetflixVideoPlayer } } }
+            }
+          }
         }
         const vp = w.netflix?.appContext?.state?.playerApp?.getAPI?.().videoPlayer
         const ids = vp?.getAllPlayerSessionIds() ?? []

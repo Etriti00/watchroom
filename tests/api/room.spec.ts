@@ -76,7 +76,9 @@ test.describe('WebSocket', () => {
     // not finish the TCP teardown for closes started from an alarm, so assert the handshake began.
     const err = await c.next('error', (e) => e.ref === 'hello', 8000)
     expect(err.code).toBe('bad_message')
-    await expect.poll(() => c.closed?.code ?? c.ws.readyState, { timeout: 3000 }).not.toBe(WebSocket.OPEN)
+    await expect
+      .poll(() => c.closed?.code ?? c.ws.readyState, { timeout: 3000 })
+      .not.toBe(WebSocket.OPEN)
   })
 
   test('unsupported protocol versions are refused', async () => {

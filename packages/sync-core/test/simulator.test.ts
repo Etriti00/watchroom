@@ -143,7 +143,7 @@ function runScenario(opts: { seed: number; baseRtt: number; jitter: number; clie
       now,
       clock: () => ({ offset: clock.offset, ready: clock.ready, rtt: clock.rtt }),
       canControl: () => true,
-      sendControl: (a, p) => world.schedule(oneWay(), () => serverControl({ a, p } as Control)),
+      sendControl: (a, p) => world.schedule(oneWay(), () => serverControl({ a, p })),
       sendStatus: () => {},
       onBlocked: () => {},
       onAutoplayBlocked: () => {},

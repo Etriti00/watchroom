@@ -8,10 +8,10 @@
     "directory": "../../apps/web/dist",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/v1/*", "/health/*"]
+    "run_worker_first": ["/v1/*", "/health/*"],
   },
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   "observability": { "enabled": true },
-  "vars": { "APP_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173" }
+  "vars": { "APP_ORIGINS": "http://localhost:5173,http://127.0.0.1:5173" },
 }

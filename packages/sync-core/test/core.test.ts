@@ -34,11 +34,19 @@ describe('expectedPosition', () => {
 describe('applyControl', () => {
   it('play schedules from the paused position and bumps revision', () => {
     const s = applyControl({ ...loaded(), position: 4200 }, { a: 'play' }, 50_000)
-    expect(s).toMatchObject({ playing: true, position: 4200, serverTimeAtPosition: 50_000, revision: 1 })
+    expect(s).toMatchObject({
+      playing: true,
+      position: 4200,
+      serverTimeAtPosition: 50_000,
+      revision: 1,
+    })
   })
   it('pause captures the position at the effective time', () => {
     const playing = { ...loaded(), playing: true, position: 0, serverTimeAtPosition: 1000 }
-    expect(applyControl(playing, { a: 'pause' }, 3500)).toMatchObject({ playing: false, position: 2500 })
+    expect(applyControl(playing, { a: 'pause' }, 3500)).toMatchObject({
+      playing: false,
+      position: 2500,
+    })
   })
   it('pause while paused is a no op', () => {
     expect(applyControl(loaded(), { a: 'pause' }, 10)).toBeNull()
@@ -48,15 +56,28 @@ describe('applyControl', () => {
   })
   it('seek keeps playing flag and clamps at zero', () => {
     const playing = { ...loaded(), playing: true }
-    expect(applyControl(playing, { a: 'seek', p: -5 }, 10)).toMatchObject({ playing: true, position: 0 })
+    expect(applyControl(playing, { a: 'seek', p: -5 }, 10)).toMatchObject({
+      playing: true,
+      position: 0,
+    })
   })
   it('load resets playback', () => {
     const s = applyControl(
       { ...loaded(), playing: true, position: 9000 },
-      { a: 'load', mediaId: 'youtube:dQw4w9WgXcQ', title: 'x', source: { kind: 'youtube', videoId: 'dQw4w9WgXcQ' } },
+      {
+        a: 'load',
+        mediaId: 'youtube:dQw4w9WgXcQ',
+        title: 'x',
+        source: { kind: 'youtube', videoId: 'dQw4w9WgXcQ' },
+      },
       100,
     )
-    expect(s).toMatchObject({ mediaId: 'youtube:dQw4w9WgXcQ', playing: false, position: 0, rate: 1 })
+    expect(s).toMatchObject({
+      mediaId: 'youtube:dQw4w9WgXcQ',
+      playing: false,
+      position: 0,
+      rate: 1,
+    })
   })
 })
 
@@ -129,7 +150,13 @@ describe('DriftController', () => {
 })
 
 describe('waitDecision', () => {
-  const base = { playing: true, autoPaused: false, waitForBuffering: true, now: 10_000, waitSince: null }
+  const base = {
+    playing: true,
+    autoPaused: false,
+    waitForBuffering: true,
+    now: 10_000,
+    waitSince: null,
+  }
   it('absorbs stalls shorter than the grace period', () => {
     const d = waitDecision({ ...base, members: [{ id: 'a', status: 'buffering', since: 7_100 }] })
     expect(d.kind).toBe('none')

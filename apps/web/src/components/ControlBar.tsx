@@ -54,7 +54,11 @@ export function ControlBar(p: Props) {
     const loop = (t: number) => {
       if (t - last > 200) {
         last = t
-        setPos(p.player ? p.player.adapter.getPosition() : expectedPosition(p.playback, p.client.serverNow()))
+        setPos(
+          p.player
+            ? p.player.adapter.getPosition()
+            : expectedPosition(p.playback, p.client.serverNow()),
+        )
         const d = p.player?.video?.duration
         const dur = d && Number.isFinite(d) ? d * 1000 : (p.player?.adapter.getDuration?.() ?? 0)
         setDuration(dur)
@@ -84,7 +88,9 @@ export function ControlBar(p: Props) {
     <div className="flex flex-col gap-1 border-t border-line bg-surface/95 px-3 pb-3 pt-1 backdrop-blur sm:px-4">
       {hasMedia && seekable && (
         <div className="flex items-center gap-3">
-          <span className="w-14 text-right text-xs tabular-nums text-fg-muted">{formatTime(shown)}</span>
+          <span className="w-14 text-right text-xs tabular-nums text-fg-muted">
+            {formatTime(shown)}
+          </span>
           <input
             type="range"
             className="seek min-w-0 flex-1"
@@ -105,12 +111,23 @@ export function ControlBar(p: Props) {
       )}
       <div className="flex items-center gap-1.5 sm:gap-2">
         {hasMedia && p.playback.source?.kind !== 'tab' && (
-          <IconButton label={playing ? 'Pause (Space)' : 'Play (Space)'} onClick={togglePlay} primary>
-            {playing ? <Pause className="size-5 fill-current" /> : <Play className="size-5 fill-current" />}
+          <IconButton
+            label={playing ? 'Pause (Space)' : 'Play (Space)'}
+            onClick={togglePlay}
+            primary
+          >
+            {playing ? (
+              <Pause className="size-5 fill-current" />
+            ) : (
+              <Play className="size-5 fill-current" />
+            )}
           </IconButton>
         )}
         <div className="group flex items-center">
-          <IconButton label={p.volume === 0 ? 'Unmute video' : 'Mute video'} onClick={() => p.setVolume(p.volume === 0 ? 1 : 0)}>
+          <IconButton
+            label={p.volume === 0 ? 'Unmute video' : 'Mute video'}
+            onClick={() => p.setVolume(p.volume === 0 ? 1 : 0)}
+          >
             {p.volume === 0 ? <VolumeX className="size-5" /> : <Volume2 className="size-5" />}
           </IconButton>
           <input
@@ -129,14 +146,30 @@ export function ControlBar(p: Props) {
         <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
           {p.call.available && (
             <>
-              <IconButton label={p.call.mic ? m.micOn : m.micOff} onClick={p.onMic} active={p.call.mic}>
+              <IconButton
+                label={p.call.mic ? m.micOn : m.micOff}
+                onClick={p.onMic}
+                active={p.call.mic}
+              >
                 {p.call.mic ? <Mic className="size-5" /> : <MicOff className="size-5" />}
               </IconButton>
-              <IconButton label={p.call.cam ? m.camOn : m.camOff} onClick={p.onCam} active={p.call.cam}>
+              <IconButton
+                label={p.call.cam ? m.camOn : m.camOff}
+                onClick={p.onCam}
+                active={p.call.cam}
+              >
                 {p.call.cam ? <Video className="size-5" /> : <VideoOff className="size-5" />}
               </IconButton>
-              <IconButton label={p.call.sharing ? m.stopSharing : m.shareTab} onClick={p.onShare} active={p.call.sharing}>
-                {p.call.sharing ? <MonitorX className="size-5" /> : <MonitorUp className="size-5" />}
+              <IconButton
+                label={p.call.sharing ? m.stopSharing : m.shareTab}
+                onClick={p.onShare}
+                active={p.call.sharing}
+              >
+                {p.call.sharing ? (
+                  <MonitorX className="size-5" />
+                ) : (
+                  <MonitorUp className="size-5" />
+                )}
               </IconButton>
             </>
           )}
@@ -158,7 +191,11 @@ export function ControlBar(p: Props) {
 
 function ReactionBar({ onReact }: { onReact: (e: Reaction) => void }) {
   return (
-    <div className="hidden items-center rounded-full bg-surface-2 px-1 md:flex" role="group" aria-label="Reactions">
+    <div
+      className="hidden items-center rounded-full bg-surface-2 px-1 md:flex"
+      role="group"
+      aria-label="Reactions"
+    >
       {REACTIONS.slice(0, 6).map((e) => (
         <button
           key={e}
