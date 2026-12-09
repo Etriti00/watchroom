@@ -280,7 +280,7 @@ function LiveRoom({
     .join(', ')
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr] bg-bg">
+    <div className="grid min-h-full grid-rows-[auto_1fr] bg-bg lg:h-full">
       <header className="flex items-center gap-3 border-b border-line bg-surface px-4 py-2.5">
         <Logo compact />
         <div className="min-w-0 flex-1">
@@ -300,7 +300,7 @@ function LiveRoom({
           </button>
         )}
       </header>
-      <div className="grid min-h-0 grid-cols-1 grid-rows-[1fr_auto] lg:grid-cols-[1fr_22rem] lg:grid-rows-1">
+      <div className="grid grid-cols-1 lg:min-h-0 lg:grid-cols-[1fr_22rem]">
         <main className="flex min-h-0 flex-col">
           <h1 className="sr-only">{m.roomHeading}</h1>
           <CallTiles tiles={call.state.tiles} members={snap.members} />
@@ -367,7 +367,7 @@ function LiveRoom({
             onBlocked={() => toast(m.onlyHost, 'warning')}
           />
         </main>
-        <div className="h-[45vh] min-h-0 lg:h-auto">
+        <div className="h-[70dvh] min-h-0 lg:h-auto">
           <SidePanel
             client={client}
             me={snap.me}

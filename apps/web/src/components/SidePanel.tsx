@@ -136,8 +136,8 @@ const STATUS_STYLE: Record<string, string> = {
   ad: 'bg-warning/15 text-warning',
   wrong_title: 'bg-danger/15 text-danger',
   seeking: 'bg-info/15 text-info',
-  no_player: 'bg-surface-3 text-fg-subtle',
-  away: 'bg-surface-3 text-fg-subtle',
+  no_player: 'bg-surface-3 text-fg-muted',
+  away: 'bg-surface-3 text-fg-muted',
 }
 
 export function statusOf(member: Member): { key: keyof typeof m.status; label: string } {
@@ -231,10 +231,11 @@ function PersonActions(p: { name: string; onMakeHost: () => void; onRemove: () =
   if (confirming) {
     return (
       <div role="alert" className="flex basis-full flex-wrap items-center gap-2 text-sm">
-        <span className="min-w-0 flex-1">{m.removeConfirm(p.name)}</span>
+        {/* The question gets its own line, so neither it nor the button is squeezed on phones. */}
+        <span className="basis-full">{m.removeConfirm(p.name)}</span>
         <button
           onClick={p.onRemove}
-          className="h-11 rounded-full bg-danger px-4 font-semibold text-white hover:brightness-110"
+          className="h-11 rounded-full bg-danger px-4 font-semibold text-on-danger hover:brightness-110"
         >
           {m.remove} {p.name}
         </button>

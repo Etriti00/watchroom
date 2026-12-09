@@ -25,6 +25,8 @@
   --color-warning: #ffcc4d;
   --color-danger: #ff5c7a;
   --color-info: #6ab0ff;
+  /* Text on a solid danger button: 6.6:1 dark, 6.7:1 light. */
+  --color-on-danger: #0b0b10;
 
   --radius-card: 1.25rem;
   --radius-control: 0.75rem;
@@ -88,10 +90,12 @@ html:not(.dark) {
   /* Dark text stays at least 4.8:1 across the whole brand gradient. */
   --color-accent-fg: #0b0b10;
   --color-accent-text: #b8391d;
-  --color-success: #0f7a4d;
-  --color-warning: #8a5800;
-  --color-danger: #c0234a;
-  --color-info: #1f5fb0;
+  /* Status text keeps 4.8:1 on its own 15% tint, on the page and on surfaces. */
+  --color-success: #0a6640;
+  --color-warning: #7a4e00;
+  --color-danger: #b01f43;
+  --color-info: #1a55a0;
+  --color-on-danger: #ffffff;
 }
 
 /* The stage is a cinema screen: always dark, whatever the page theme. Mirrors the dark tokens. */
@@ -110,6 +114,7 @@ html:not(.dark) .theater {
   --color-warning: #ffcc4d;
   --color-danger: #ff5c7a;
   --color-info: #6ab0ff;
+  --color-on-danger: #0b0b10;
   color: var(--color-fg);
 }
 
@@ -154,7 +159,8 @@ body {
 /* Seek bar range input styling. */
 input[type='range'].seek {
   appearance: none;
-  height: 1.75rem;
+  /* 44 px touch target around the 4 px track. */
+  height: 2.75rem;
   background: transparent;
   cursor: pointer;
 }
@@ -164,7 +170,7 @@ input[type='range'].seek::-webkit-slider-runnable-track {
   background: linear-gradient(
     to right,
     var(--color-accent) var(--fill, 0%),
-    rgb(255 255 255 / 0.25) var(--fill, 0%)
+    color-mix(in oklab, var(--color-fg) 25%, transparent) var(--fill, 0%)
   );
 }
 input[type='range'].seek::-webkit-slider-thumb {
@@ -179,7 +185,7 @@ input[type='range'].seek::-webkit-slider-thumb {
 input[type='range'].seek::-moz-range-track {
   height: 4px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.25);
+  background: color-mix(in oklab, var(--color-fg) 25%, transparent);
 }
 input[type='range'].seek::-moz-range-progress {
   height: 4px;

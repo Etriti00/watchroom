@@ -291,3 +291,44 @@ test('only the real host is marked as host in chat, whatever names people pick',
   await host.ctx.close()
   await guest.ctx.close()
 })
+
+test('on a phone, the host can reach People and remove someone while a video is loaded', async ({
+  browser,
+}) => {
+  const host = await newPerson(browser, 'Alex')
+  await host.page.setViewportSize({ width: 390, height: 844 })
+  const guest = await newPerson(browser, 'Sam')
+  const url = await startParty(host.page, 'Alex')
+  await joinParty(guest.page, url, 'Sam')
+  await loadLink(host.page)
+  await expect(host.page.getByRole('button', { name: 'Play (Space)' })).toBeVisible()
+  // A real click, so it fails if anything covers the tab.
+  await host.page.getByRole('tab', { name: /People/ }).click({ timeout: 5000 })
+  await host.page.getByRole('button', { name: 'Remove: Sam' }).click({ timeout: 5000 })
+  const confirm = host.page.getByRole('button', { name: 'Remove Sam' })
+  await expect(confirm).toBeVisible()
+  // The confirmation keeps the whole name readable.
+  expect(await confirm.evaluate((b) => b.scrollWidth <= b.clientWidth)).toBe(true)
+  // The People list, status pills and confirmation stay readable in both themes.
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await host.page.emulateMedia({ colorScheme })
+    // Let color transitions from the theme switch finish before measuring contrast.
+    await host.page.evaluate(() =>
+      Promise.allSettled(
+        document
+          .getAnimations()
+          .filter((anim) => anim instanceof CSSTransition)
+          .map((anim) => anim.finished),
+      ),
+    )
+    const scan = await new AxeBuilder({ page: host.page }).withTags(['wcag2aa']).analyze()
+    expect(
+      scan.violations.filter((v) => v.impact === 'serious' || v.impact === 'critical'),
+      colorScheme,
+    ).toEqual([])
+  }
+  await confirm.click()
+  await expect(guest.page.getByText('You were removed from this party.')).toBeVisible()
+  await host.ctx.close()
+  await guest.ctx.close()
+})
