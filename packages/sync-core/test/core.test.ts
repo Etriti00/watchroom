@@ -1,0 +1,166 @@
+import { describe, expect, it } from 'vitest'
+import type { PlaybackState } from '@watchroom/protocol'
+import {
+  ClockEstimator,
+  DriftController,
+  applyControl,
+  classifySync,
+  computeLead,
+  expectedPosition,
+  initialState,
+  waitDecision,
+} from '../src/index.js'
+
+const loaded = (): PlaybackState => ({
+  ...initialState(),
+  mediaId: 'url:0123456789abcdef',
+  source: { kind: 'url', url: 'https://example.com/a.mp4' },
+})
+
+describe('expectedPosition', () => {
+  it('stays put while paused', () => {
+    expect(expectedPosition({ ...loaded(), position: 5000 }, 99_999)).toBe(5000)
+  })
+  it('advances with rate while playing', () => {
+    const s = { ...loaded(), playing: true, position: 1000, serverTimeAtPosition: 10_000, rate: 1 }
+    expect(expectedPosition(s, 12_000)).toBe(3000)
+  })
+  it('does not go backwards before a scheduled start', () => {
+    const s = { ...loaded(), playing: true, position: 1000, serverTimeAtPosition: 10_000 }
+    expect(expectedPosition(s, 9_000)).toBe(1000)
+  })
+})
+
+describe('applyControl', () => {
+  it('play schedules from the paused position and bumps revision', () => {
+    const s = applyControl({ ...loaded(), position: 4200 }, { a: 'play' }, 50_000)
+    expect(s).toMatchObject({ playing: true, position: 4200, serverTimeAtPosition: 50_000, revision: 1 })
+  })
+  it('pause captures the position at the effective time', () => {
+    const playing = { ...loaded(), playing: true, position: 0, serverTimeAtPosition: 1000 }
+    expect(applyControl(playing, { a: 'pause' }, 3500)).toMatchObject({ playing: false, position: 2500 })
+  })
+  it('pause while paused is a no op', () => {
+    expect(applyControl(loaded(), { a: 'pause' }, 10)).toBeNull()
+  })
+  it('play without media is a no op', () => {
+    expect(applyControl(initialState(), { a: 'play' }, 10)).toBeNull()
+  })
+  it('seek keeps playing flag and clamps at zero', () => {
+    const playing = { ...loaded(), playing: true }
+    expect(applyControl(playing, { a: 'seek', p: -5 }, 10)).toMatchObject({ playing: true, position: 0 })
+  })
+  it('load resets playback', () => {
+    const s = applyControl(
+      { ...loaded(), playing: true, position: 9000 },
+      { a: 'load', mediaId: 'youtube:dQw4w9WgXcQ', title: 'x', source: { kind: 'youtube', videoId: 'dQw4w9WgXcQ' } },
+      100,
+    )
+    expect(s).toMatchObject({ mediaId: 'youtube:dQw4w9WgXcQ', playing: false, position: 0, rate: 1 })
+  })
+})
+
+describe('computeLead', () => {
+  it('has a floor of 120 ms', () => expect(computeLead([])).toBe(120))
+  it('adds a margin to the worst one way delay', () => expect(computeLead([30, 150])).toBe(190))
+  it('is capped at 500 ms', () => expect(computeLead([900])).toBe(500))
+})
+
+describe('ClockEstimator', () => {
+  it('recovers a known offset despite asymmetric outliers', () => {
+    const trueOffset = 5000
+    const c = new ClockEstimator()
+    const rtts = [40, 42, 300, 41, 45, 250, 43, 44]
+    let t = 1000
+    for (const rtt of rtts) {
+      const s = t + trueOffset + rtt / 2
+      c.addSample(t, s, t + rtt)
+      t += 60
+    }
+    c.update()
+    expect(Math.abs(c.offset - trueOffset)).toBeLessThan(2)
+  })
+  it('requires confirmation before stepping by a large amount', () => {
+    const c = new ClockEstimator()
+    c.addSample(0, 100, 10)
+    c.update()
+    const before = c.offset
+    c.reset()
+    c.addSample(0, 100, 10)
+    c.update()
+    expect(c.offset).toBe(before)
+  })
+})
+
+describe('DriftController', () => {
+  it('ignores small drift', () => {
+    expect(new DriftController('continuous').step(1030, 1000, 0)).toEqual({ kind: 'none' })
+  })
+  it('slows down when ahead and speeds up when behind', () => {
+    const ahead = new DriftController('continuous').step(1200, 1000, 0)
+    const behind = new DriftController('continuous').step(800, 1000, 0)
+    expect(ahead.kind === 'rate' && ahead.rate < 1).toBe(true)
+    expect(behind.kind === 'rate' && behind.rate > 1).toBe(true)
+  })
+  it('bounds the rate to 5 percent', () => {
+    const a = new DriftController('continuous').step(2600, 1000, 0)
+    expect(a).toEqual({ kind: 'seek', toMs: 1000 })
+    const b = new DriftController('continuous').step(1900, 1000, 0)
+    expect(b.kind === 'rate' && b.rate).toBeCloseTo(0.95)
+  })
+  it('settles back to normal speed with hysteresis', () => {
+    const d = new DriftController('continuous')
+    d.step(1100, 1000, 0)
+    d.step(1100, 1000, 333)
+    d.step(1100, 1000, 666)
+    for (const t of [1000, 1333, 1666]) d.step(1010, 1000, t)
+    expect(d.isCorrecting).toBe(false)
+  })
+  it('uses seeks only for players without rate control, rate limited', () => {
+    const d = new DriftController('none')
+    expect(d.step(1500, 1000, 10_000).kind).toBe('seek')
+    expect(d.step(1500, 1000, 11_000).kind).toBe('none')
+  })
+  it('classifies sync status for the UI', () => {
+    expect(classifySync(50, false)).toBe('in_sync')
+    expect(classifySync(-500, false)).toBe('behind')
+    expect(classifySync(500, true)).toBe('resyncing')
+  })
+})
+
+describe('waitDecision', () => {
+  const base = { playing: true, autoPaused: false, waitForBuffering: true, now: 10_000, waitSince: null }
+  it('absorbs stalls shorter than the grace period', () => {
+    const d = waitDecision({ ...base, members: [{ id: 'a', status: 'buffering', since: 7_100 }] })
+    expect(d.kind).toBe('none')
+  })
+  it('pauses the room for stalls longer than the grace period', () => {
+    const d = waitDecision({ ...base, members: [{ id: 'a', status: 'buffering', since: 6_900 }] })
+    expect(d).toEqual({ kind: 'pause', waitingFor: ['a'] })
+  })
+  it('pauses immediately for ads', () => {
+    const d = waitDecision({ ...base, members: [{ id: 'a', status: 'ad', since: 9_999 }] })
+    expect(d.kind).toBe('pause')
+  })
+  it('resumes when everyone is ready', () => {
+    const d = waitDecision({
+      ...base,
+      playing: false,
+      autoPaused: true,
+      waitSince: 5000,
+      members: [{ id: 'a', status: 'ready', since: 9000 }],
+    })
+    expect(d.kind).toBe('resume')
+  })
+  it('gives up waiting after the timeout', () => {
+    const d = waitDecision({
+      ...base,
+      playing: false,
+      autoPaused: true,
+      now: 70_000,
+      waitSince: 5000,
+      members: [{ id: 'a', status: 'buffering', since: 5000 }],
+    })
+    expect(d.kind).toBe('resume')
+  })
+})

@@ -1,0 +1,215 @@
+import type { PlaybackState, PlayerStatus, SyncStatus } from '@watchroom/protocol'
+import { DriftController, classifySync, type RateCapability } from './drift.js'
+import { expectedPosition } from './state.js'
+
+export type PlayerEvent = 'play' | 'pause' | 'seeked' | 'waiting' | 'playing'
+
+/** Contract every player integration implements (web player, YouTube, Netflix, generic HTML5). */
+export interface PlayerAdapter {
+  readonly id: string
+  readonly rate: RateCapability
+  /** Current media position in ms. */
+  getPosition(): number
+  isPaused(): boolean
+  isBuffering(): boolean
+  isAdActive?(): boolean
+  play(): Promise<void>
+  pause(): void
+  seek(ms: number): void | Promise<void>
+  setRate(rate: number): void
+  on(event: PlayerEvent, cb: () => void): () => void
+}
+
+export interface SessionPorts {
+  /** Local monotonic wall clock in ms. */
+  now(): number
+  /** Server clock offset (server = local + offset), and whether it is trustworthy yet. */
+  clock(): { offset: number; ready: boolean; rtt: number }
+  canControl(): boolean
+  sendControl(a: 'play' | 'pause' | 'seek', p: number): void
+  sendStatus(s: PlayerStatus, sync: SyncStatus, drift: number, rtt: number): void
+  onBlocked(): void
+  onAutoplayBlocked(): void
+  setTimeout(cb: () => void, ms: number): unknown
+  clearTimeout(h: unknown): void
+}
+
+const TICK_MS = 333
+const SETTLE_AFTER_COMMAND_MS = 600
+
+/**
+ * Drives one local player to follow the authoritative room state.
+ * Executes scheduled commands at their effective time, corrects drift, detects user intent.
+ */
+export class SyncSession {
+  private state: PlaybackState | null = null
+  private drift: DriftController
+  private timer: unknown = null
+  private scheduled: unknown = null
+  private ownActionUntil = 0
+  private settleUntil = 0
+  private lastReported = ''
+  private unsubs: Array<() => void> = []
+  private disposed = false
+
+  constructor(
+    private readonly player: PlayerAdapter,
+    private readonly ports: SessionPorts,
+  ) {
+    this.drift = new DriftController(player.rate)
+    this.unsubs.push(
+      player.on('pause', () => this.onLocal('pause')),
+      player.on('play', () => this.onLocal('play')),
+      player.on('seeked', () => this.onLocal('seeked')),
+      player.on('waiting', () => this.report(true)),
+      player.on('playing', () => this.report(true)),
+    )
+    this.loop()
+  }
+
+  private serverNow(): number {
+    return this.ports.now() + this.ports.clock().offset
+  }
+
+  /** Expected media position now, in ms. */
+  expectedNow(): number {
+    return this.state ? expectedPosition(this.state, this.serverNow()) : 0
+  }
+
+  /** Feed a new authoritative state. Schedules execution at its effective time. */
+  apply(state: PlaybackState): void {
+    if (this.state && state.revision < this.state.revision) return
+    this.state = state
+    if (this.scheduled !== null) this.ports.clearTimeout(this.scheduled)
+    const delay = state.serverTimeAtPosition - this.serverNow()
+    const run = () => {
+      this.scheduled = null
+      void this.execute()
+    }
+    if (delay > 2) this.scheduled = this.ports.setTimeout(run, delay)
+    else run()
+  }
+
+  private async execute(): Promise<void> {
+    const st = this.state
+    if (!st || this.disposed) return
+    this.drift.reset()
+    this.player.setRate(1)
+    this.settleUntil = this.ports.now() + SETTLE_AFTER_COMMAND_MS
+    const target = this.expectedNow()
+    const off = Math.abs(this.player.getPosition() - target)
+    this.markOwn()
+    if (off > 40 && (st.playing ? off > this.seekTolerance() : true)) {
+      await this.player.seek(target)
+    }
+    if (st.playing && this.player.isPaused()) {
+      try {
+        await this.player.play()
+      } catch {
+        this.ports.onAutoplayBlocked()
+      }
+    } else if (!st.playing && !this.player.isPaused()) {
+      this.player.pause()
+      // Land exactly on the paused position after the pause takes effect.
+      await this.player.seek(st.position)
+    }
+  }
+
+  private seekTolerance(): number {
+    return this.player.rate === 'continuous' ? 40 : 300
+  }
+
+  private markOwn(): void {
+    this.ownActionUntil = this.ports.now() + 700
+  }
+
+  private onLocal(kind: 'pause' | 'play' | 'seeked'): void {
+    const st = this.state
+    if (!st || this.disposed) return
+    const now = this.ports.now()
+    if (now < this.ownActionUntil) return
+    if (this.player.isAdActive?.()) return
+    const pos = this.player.getPosition()
+    if (kind === 'pause' && st.playing) this.intent('pause', pos)
+    else if (kind === 'play' && !st.playing) this.intent('play', pos)
+    else if (kind === 'seeked' && Math.abs(pos - this.expectedNow()) > 250) this.intent('seek', pos)
+    this.report(true)
+  }
+
+  private intent(a: 'play' | 'pause' | 'seek', pos: number): void {
+    if (this.ports.canControl()) {
+      this.ports.sendControl(a, Math.round(pos))
+      return
+    }
+    this.ports.onBlocked()
+    void this.execute()
+  }
+
+  /** Resume after the user unlocks autoplay with a click. */
+  async unlock(): Promise<void> {
+    await this.execute()
+  }
+
+  private loop(): void {
+    this.timer = this.ports.setTimeout(() => {
+      this.tick()
+      if (!this.disposed) this.loop()
+    }, TICK_MS)
+  }
+
+  private tick(): void {
+    const st = this.state
+    if (!st || st.mediaId === null) return
+    const now = this.ports.now()
+    const clock = this.ports.clock()
+    if (
+      !st.playing ||
+      !clock.ready ||
+      now < this.settleUntil ||
+      this.player.isPaused() ||
+      this.player.isBuffering() ||
+      this.player.isAdActive?.() === true
+    ) {
+      this.report(false)
+      return
+    }
+    const action = this.drift.step(this.player.getPosition(), this.expectedNow(), now)
+    if (action.kind === 'rate') this.player.setRate(action.rate)
+    else if (action.kind === 'seek') {
+      this.markOwn()
+      this.settleUntil = now + SETTLE_AFTER_COMMAND_MS
+      const t0 = this.ports.now()
+      void Promise.resolve(this.player.seek(action.toMs)).then(() =>
+        this.drift.noteSeekLatency(this.ports.now() - t0),
+      )
+    }
+    this.report(false)
+  }
+
+  /** Current drift in ms (positive = ahead). */
+  get driftMs(): number {
+    return this.drift.smoothed
+  }
+
+  private report(force: boolean): void {
+    const st = this.state
+    const status: PlayerStatus = this.player.isAdActive?.()
+      ? 'ad'
+      : st?.mediaId && this.player.isBuffering()
+        ? 'buffering'
+        : 'ready'
+    const drift = Math.round(this.drift.smoothed)
+    const sync = classifySync(drift, this.drift.isCorrecting)
+    const key = `${status}|${sync}|${Math.round(drift / 100)}`
+    if (!force && key === this.lastReported) return
+    this.lastReported = key
+    this.ports.sendStatus(status, sync, drift, Math.round(this.ports.clock().rtt))
+  }
+
+  dispose(): void {
+    this.disposed = true
+    if (this.timer !== null) this.ports.clearTimeout(this.timer)
+    if (this.scheduled !== null) this.ports.clearTimeout(this.scheduled)
+    this.unsubs.forEach((u) => u())
+  }
+}
