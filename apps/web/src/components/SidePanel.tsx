@@ -48,7 +48,7 @@ export function SidePanel(p: Props) {
   )
 }
 
-function Chat({ client, me, chat }: Props) {
+function Chat({ client, me, chat, host }: Props) {
   const [text, setText] = useState('')
   const listRef = useRef<HTMLOListElement>(null)
   useEffect(() => {
@@ -84,6 +84,12 @@ function Chat({ client, me, chat }: Props) {
                 {c.name}
                 {c.from === me && <span className="sr-only"> ({m.you})</span>}
               </span>
+              {/* Marked by member id, so someone using the host's name is not shown as host. */}
+              {c.from === host && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-accent-text">
+                  <Crown className="size-3" aria-hidden /> {m.host}
+                </span>
+              )}
               <time className="text-xs text-fg-subtle" dateTime={new Date(c.at).toISOString()}>
                 {new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' }).format(
                   c.at,

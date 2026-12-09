@@ -269,3 +269,25 @@ test('a link with a malformed escape still plays', async ({ browser }) => {
   })
   await host.ctx.close()
 })
+
+test('only the real host is marked as host in chat, whatever names people pick', async ({
+  browser,
+}) => {
+  const host = await newPerson(browser, 'Alex')
+  const guest = await newPerson(browser, 'Alex')
+  const url = await startParty(host.page, 'Alex')
+  // The guest picks the host's name on purpose.
+  await joinParty(guest.page, url, 'Alex')
+  await host.page.getByLabel('Say something nice').fill('from the host')
+  await host.page.keyboard.press('Enter')
+  await guest.page.getByLabel('Say something nice').fill('from the impostor')
+  await guest.page.keyboard.press('Enter')
+  const chat = host.page.getByRole('list', { name: 'Messages' })
+  const real = chat.getByRole('listitem').filter({ hasText: 'from the host' })
+  const fake = chat.getByRole('listitem').filter({ hasText: 'from the impostor' })
+  await expect(real.getByText('Host', { exact: true })).toBeVisible()
+  await expect(fake).toBeVisible()
+  await expect(fake.getByText('Host', { exact: true })).toHaveCount(0)
+  await host.ctx.close()
+  await guest.ctx.close()
+})

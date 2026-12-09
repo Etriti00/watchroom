@@ -268,8 +268,11 @@ export class Room extends DurableObject<Env> {
 
   private async onDisconnect(ws: WebSocket): Promise<void> {
     const a = this.att(ws)
-    if (!a?.memberId) return
+    if (!a) return
+    // Per connection rate state goes with the connection, including sockets that never said hello.
     this.buckets.delete(a.connId)
+    this.violations.delete(a.connId)
+    if (!a.memberId) return
     const memberId = a.memberId
     // The closing socket may still be listed; ignore it when counting.
     const stillOnline = this.socketsOf(memberId).some((s) => s !== ws)
