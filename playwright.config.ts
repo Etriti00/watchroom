@@ -1,6 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
-const PORT = 8787
+// Tests own this port and always start a fresh server with test settings; dev uses 8787.
+const PORT = 8788
 
 const uiUse = {
   ...devices['Desktop Chrome'],
@@ -48,7 +49,9 @@ export default defineConfig({
     // Serves the built web app and the API from one origin, exactly like production.
     command: `pnpm --filter @watchroom/web build && pnpm --filter @watchroom/extension build:e2e && pnpm --filter @watchroom/room exec wrangler dev --port ${PORT} --ip 127.0.0.1 --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var APP_ORIGINS:http://localhost:5173`,
     url: `http://127.0.0.1:${PORT}/health/live`,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: false,
+    // The E2E extension build trusts the test server.
+    env: { WXT_APP_ORIGINS: `http://127.0.0.1:${PORT}` },
     timeout: 120_000,
   },
 })

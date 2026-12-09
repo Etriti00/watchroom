@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test'
+import { API } from '../fixtures/wsclient'
 import { MEDIA_URL, joinParty, offsetP95, startParty, stubMediaHost } from '../fixtures/room'
 
 // The E2E build (open shadow root) lands in its own folder, apart from the sideload build.
@@ -34,7 +35,7 @@ async function launchWithExtension(): Promise<BrowserContext> {
   const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'wr-ext-')), {
     channel: 'chromium',
     headless: true,
-    baseURL: 'http://127.0.0.1:8787',
+    baseURL: API,
     permissions: ['clipboard-read', 'clipboard-write'],
     args: [
       `--disable-extensions-except=${EXT}`,
@@ -117,7 +118,9 @@ test.describe('extension', () => {
     // Pressing play on the real site player is a room action.
     await video(hostTab).evaluate((v: HTMLVideoElement) => v.play())
     await expect(video(guestTab)).toHaveJSProperty('paused', false, { timeout: 5000 })
-    await hostTab.waitForTimeout(3000)
+    await expect
+      .poll(() => video(hostTab).evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(3)
     const [a, b] = await Promise.all([samples(hostTab), samples(guestTab)])
     const p95 = offsetP95(a, b)
     test.info().annotations.push({ type: 'extension sync p95 ms', description: p95.toFixed(1) })

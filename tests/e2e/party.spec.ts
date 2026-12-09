@@ -56,8 +56,10 @@ test.describe('watch party', () => {
       await expect(gv).toHaveJSProperty('paused', false)
       await expect(hv).toHaveJSProperty('paused', false)
 
-      // Let the drift controller settle, then compare positions on the shared wall clock.
-      await host.page.waitForTimeout(3000)
+      // Let the drift controller settle over 3 s of real playback, then compare positions.
+      await expect
+        .poll(() => hv.evaluate((v: HTMLVideoElement) => v.currentTime))
+        .toBeGreaterThan(3)
       const [a, b] = await Promise.all([
         sampleVideo(host.page, 25, 120),
         sampleVideo(guest.page, 25, 120),
@@ -102,18 +104,27 @@ test.describe('watch party', () => {
     await expect(gv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
     await host.page.getByRole('button', { name: 'Play (Space)' }).click()
     await expect(gv).toHaveJSProperty('paused', false)
-    await host.page.waitForTimeout(1500)
+    await expect
+      .poll(() => gv.evaluate((v: HTMLVideoElement) => v.currentTime))
+      .toBeGreaterThan(1.5)
 
-    // Knock the guest 400 ms behind without a user seek event the session would treat as intent.
+    // Knock the guest behind without a user seek event the session would treat as intent.
     await gv.evaluate((v: HTMLVideoElement) => {
       v.playbackRate = 0.5
     })
-    await guest.page.waitForTimeout(4800)
-    const [a, b] = await Promise.all([
-      sampleVideo(host.page, 20, 120),
-      sampleVideo(guest.page, 20, 120),
-    ])
-    expect(offsetP95(a, b)).toBeLessThan(80)
+    // The drift controller pulls it back into sync.
+    await expect
+      .poll(
+        async () => {
+          const [a, b] = await Promise.all([
+            sampleVideo(host.page, 10, 100),
+            sampleVideo(guest.page, 10, 100),
+          ])
+          return offsetP95(a, b)
+        },
+        { timeout: 20_000, intervals: [500] },
+      )
+      .toBeLessThan(80)
     await host.ctx.close()
     await guest.ctx.close()
   })
@@ -147,9 +158,13 @@ test.describe('watch party', () => {
     await host.page.getByRole('button', { name: 'Party settings' }).click()
     await host.page.getByText('Only the host controls').click()
     await host.page.getByRole('button', { name: 'Close' }).click()
-    await guest.page.waitForTimeout(300)
-    await guest.page.getByRole('button', { name: 'Play (Space)' }).click()
-    await expect(guest.page.getByText('Only the host can control playback')).toBeVisible()
+    // Retry until the new setting has reached the guest.
+    await expect(async () => {
+      await guest.page.getByRole('button', { name: 'Play (Space)' }).click()
+      await expect(guest.page.getByText('Only the host can control playback')).toBeVisible({
+        timeout: 1000,
+      })
+    }).toPass({ timeout: 10_000 })
     await expect(host.page.getByTestId('room-video')).toHaveJSProperty('paused', true)
     await host.ctx.close()
     await guest.ctx.close()

@@ -1,6 +1,7 @@
 import type { ClientMessageInput, ServerMessage } from '@watchroom/protocol'
 
-export const API = process.env.API_URL ?? 'http://127.0.0.1:8787'
+/** The test server (see playwright.config.ts); a separate port from the dev server's 8787. */
+export const API = process.env.API_URL ?? 'http://127.0.0.1:8788'
 export const ORIGIN = 'http://localhost:5173'
 
 export async function createRoom(body: Record<string, unknown> = {}) {
