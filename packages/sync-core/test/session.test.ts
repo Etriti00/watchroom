@@ -12,9 +12,10 @@ class FakePlayer implements PlayerAdapter {
   getPosition = () => this.position
   isPaused = () => this.paused
   isBuffering = () => false
-  play = async () => {
+  play = () => {
     this.paused = false
     this.emit('play')
+    return Promise.resolve()
   }
   pause = () => {
     this.paused = true
