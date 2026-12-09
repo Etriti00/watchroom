@@ -97,7 +97,7 @@ test.describe('extension', () => {
     await ctx.close()
   })
 
-  test('two friends sync a YouTube tab through the extension', async () => {
+  test('two friends sync a YouTube tab through the extension', { tag: '@perf' }, async () => {
     const hostCtx = await launchWithExtension()
     const guestCtx = await launchWithExtension()
     const hostApp = await hostCtx.newPage()

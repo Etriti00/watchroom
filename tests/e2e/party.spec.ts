@@ -35,7 +35,7 @@ test.describe('watch party', () => {
     await guest.ctx.close()
   })
 
-  test('play, pause and seek stay in sync between two viewers', async ({ browser }) => {
+  test('play, pause and seek stay in sync between two viewers', { tag: '@perf' }, async ({ browser }) => {
     const host = await newPerson(browser, 'Alex')
     const guest = await newPerson(browser, 'Sam')
     const url = await startParty(host.page, 'Alex')

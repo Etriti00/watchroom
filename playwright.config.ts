@@ -2,6 +2,20 @@ import { defineConfig, devices } from '@playwright/test'
 
 const PORT = 8787
 
+const uiUse = {
+  ...devices['Desktop Chrome'],
+  permissions: ['clipboard-read', 'clipboard-write'],
+  launchOptions: {
+    args: [
+      '--use-fake-ui-for-media-stream',
+      '--use-fake-device-for-media-stream',
+      '--autoplay-policy=no-user-gesture-required',
+      // Tab share tests capture the fixture tab without a picker.
+      '--auto-select-tab-capture-source-by-title=Watchroom Tab Fixture',
+    ],
+  },
+}
+
 export default defineConfig({
   timeout: 60_000,
   globalSetup: './tests/global-setup.ts',
@@ -14,30 +28,20 @@ export default defineConfig({
   },
   projects: [
     { name: 'api', testDir: 'tests/api' },
-    // Loads the built extension (pnpm --filter @watchroom/extension build) into persistent contexts.
+    { name: 'ui', testDir: 'tests/e2e', grepInvert: /@perf/, use: uiUse },
+    // Loads the E2E build of the extension (pnpm --filter @watchroom/extension build:e2e).
+    { name: 'extension', testDir: 'tests/extension', grepInvert: /@perf/ },
+    // Sync latency gates measure wall clock timing, so they run alone, one at a time, after
+    // everything else. Sharing the CPU with parallel browsers distorts the result.
     {
-      name: 'extension',
-      testDir: 'tests/extension',
-      // Runs after the UI suite: both launch many browsers, and overlapping them starves the CPU
-      // enough to distort the sync latency measurements in either suite.
-      dependencies: ['ui'],
-    },
-    {
-      name: 'ui',
-      testDir: 'tests/e2e',
-      use: {
-        ...devices['Desktop Chrome'],
-        permissions: ['clipboard-read', 'clipboard-write'],
-        launchOptions: {
-          args: [
-            '--use-fake-ui-for-media-stream',
-            '--use-fake-device-for-media-stream',
-            '--autoplay-policy=no-user-gesture-required',
-            // Tab share tests capture the fixture tab without a picker.
-            '--auto-select-tab-capture-source-by-title=Watchroom Tab Fixture',
-          ],
-        },
-      },
+      name: 'perf',
+      testDir: 'tests',
+      testMatch: ['e2e/**/*.spec.ts', 'extension/**/*.spec.ts'],
+      grep: /@perf/,
+      fullyParallel: false,
+      workers: 1,
+      use: uiUse,
+      dependencies: ['api', 'ui', 'extension'],
     },
   ],
   webServer: {
