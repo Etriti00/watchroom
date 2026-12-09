@@ -29,6 +29,7 @@ export const m = {
     outdated: 'This page is out of date. Reload to continue.',
   },
   startNew: 'Start a new party',
+  joinAgain: 'Join again',
   emptyRoomTitle: "You're the first one here",
   emptyRoomBody: 'Share the link so friends can join.',
   pickTitle: 'What are we watching?',

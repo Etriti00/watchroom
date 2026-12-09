@@ -260,7 +260,14 @@ function LiveRoom({
     fullscreen,
   })
 
-  if (snap.phase === 'ended') return <Ended reason={snap.endReason ?? 'not_found'} />
+  if (snap.phase === 'ended') {
+    // A rejected seat is forgotten so the next visit asks for a name instead of failing again.
+    if (snap.endReason === 'invalid_token') {
+      tokens.clear(roomId)
+      return <Ended reason="invalid_token" onRetry={() => window.location.reload()} />
+    }
+    return <Ended reason={snap.endReason ?? 'not_found'} />
+  }
 
   const isHost = snap.me !== null && snap.me === snap.host
   const waitingNames = snap.playback.waitingFor
@@ -590,7 +597,7 @@ function Banner({ children, tone }: { children: React.ReactNode; tone: 'warning'
   )
 }
 
-function Ended({ reason }: { reason: keyof typeof m.ended }) {
+function Ended({ reason, onRetry }: { reason: keyof typeof m.ended; onRetry?: () => void }) {
   return (
     <Centered>
       <div className="animate-pop max-w-sm text-center">
@@ -602,6 +609,14 @@ function Ended({ reason }: { reason: keyof typeof m.ended }) {
         >
           {m.startNew}
         </Link>
+        {onRetry && (
+          <button
+            onClick={onRetry}
+            className="mt-3 ml-3 inline-flex h-12 items-center rounded-full bg-surface-2 px-6 font-semibold hover:bg-surface-3"
+          >
+            {m.joinAgain}
+          </button>
+        )}
       </div>
     </Centered>
   )

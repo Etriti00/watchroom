@@ -218,3 +218,28 @@ test.describe('watch party', () => {
     await host.ctx.close()
   })
 })
+
+test('an expired seat is forgotten and the person can join again', async ({ browser }) => {
+  const host = await newPerson(browser, 'Alex')
+  const url = await startParty(host.page, 'Alex')
+  const roomId = new URL(url).pathname.split('/').pop()!
+  const guest = await newPerson(browser, 'Sam')
+  // A token the room does not know, as left behind by an old or pruned seat.
+  await guest.page.goto('/')
+  await guest.page.evaluate(
+    ([key]) =>
+      localStorage.setItem(key!, JSON.stringify({ t: 'AAAAAAAAAAAAAAAAAAAAAA', at: Date.now() })),
+    [`wr:t:${roomId}`],
+  )
+  await guest.page.goto(url)
+  await guest.page.getByLabel('Your name').fill('Sam')
+  await guest.page.getByRole('button', { name: 'Join party' }).click()
+  await expect(
+    guest.page.getByRole('heading', { name: 'Your seat in this party expired. Join again.' }),
+  ).toBeVisible()
+  await guest.page.getByRole('button', { name: 'Join again' }).click()
+  // The stale seat is gone, so joining now succeeds.
+  await joinParty(guest.page, url, 'Sam')
+  await host.ctx.close()
+  await guest.ctx.close()
+})

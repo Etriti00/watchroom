@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { CLOSE } from '@watchroom/protocol'
 import { API, TestClient, createRoom } from '../fixtures/wsclient'
 
 const media = {
@@ -382,4 +383,30 @@ test.describe('voice and video permissions', () => {
     ])
     host.close()
   })
+})
+
+test('a room stops creating members after its lifetime cap, but members can still return', async () => {
+  test.setTimeout(120_000)
+  const { roomId, host, welcome } = await hostedRoom()
+  host.close()
+  // 255 more throwaway joins reach the cap of 256 members ever created.
+  for (let i = 0; i < 255; i++) {
+    const c = new TestClient(roomId)
+    await c.hello(`Throwaway ${i}`)
+    c.close()
+  }
+  const late = new TestClient(roomId)
+  await late.open()
+  late.send({
+    t: 'hello',
+    pv: [1, 1],
+    client: { kind: 'web', ver: 'test', role: 'ui' },
+    name: 'Late',
+  })
+  expect(await late.waitClose()).toBe(CLOSE.full)
+  // The host's record was never pruned, so their token still works.
+  const back = new TestClient(roomId)
+  const w = await back.hello('Host', { token: welcome.token })
+  expect(w.memberId).toBe(welcome.memberId)
+  back.close()
 })

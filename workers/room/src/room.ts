@@ -47,6 +47,8 @@ interface Meta {
   hostMemberId: string | null
   /** When the host's last connection closed; host passes on only after the grace period. */
   hostAwaySince?: number | null
+  /** Members ever created in this room, capped so token-less joins cannot churn forever. */
+  membersCreated?: number
   settings: Settings
 }
 
@@ -81,6 +83,8 @@ interface Attachment {
 
 const UNCLAIMED_TTL_MS = 60_000
 const HELLO_TIMEOUT_MS = 5000
+/** Distinct members a room may ever create; joining with an existing token is always allowed. */
+const MAX_MEMBERS_EVER = 256
 
 /** Rate limits per connection: [per second, burst]. */
 const RATES: Record<ClientMessage['t'] | 'all', [number, number]> = {
@@ -299,8 +303,12 @@ export class Room extends DurableObject<Env> {
       if (member.banned) return this.closeWs(ws, CLOSE.kicked, 'removed')
     } else {
       if (meta.settings.locked) return this.closeWs(ws, CLOSE.locked, 'locked')
-      if (this.onlineMemberIds().size >= LIMITS.maxMembers)
+      if (
+        this.onlineMemberIds().size >= LIMITS.maxMembers ||
+        (meta.membersCreated ?? 0) >= MAX_MEMBERS_EVER
+      )
         return this.closeWs(ws, CLOSE.full, 'full')
+      meta.membersCreated = (meta.membersCreated ?? 0) + 1
       newToken = randomId(16)
       member = {
         id: randomId(8),
@@ -478,7 +486,8 @@ export class Room extends DurableObject<Env> {
       this.send(ws, { t: 'error', code: 'unavailable', msg: 'Voice and video are unavailable.' })
       return
     }
-    const member = this.members.get(a.memberId!)!
+    const member = this.members.get(a.memberId!)
+    if (!member) return this.closeWs(ws, CLOSE.invalidToken, 'membership expired')
     const room = await this.lkRoomName()
     const token = await mintLiveKitToken(this.env, room, member.id, member.name, this.isHost(a))
     this.send(ws, { t: 'lk', url: this.env.LIVEKIT_URL!, token, room })
@@ -718,11 +727,9 @@ export class Room extends DurableObject<Env> {
   }
 
   private async persistMembers(): Promise<void> {
-    // Keep active members plus a bounded list of banned ones.
-    const all = [...this.members.values()]
-    const banned = all.filter((m) => m.banned).slice(-64)
-    const active = all.filter((m) => !m.banned).slice(-64)
-    await this.ctx.storage.put('members', [...active, ...banned])
+    // Never pruned: dropping a record would lock that person (possibly the host) out. Storage
+    // stays bounded because a room creates at most MAX_MEMBERS_EVER members (about 40 KB).
+    await this.ctx.storage.put('members', [...this.members.values()])
   }
 
   private allow(connId: string, kind: keyof typeof RATES): boolean {
