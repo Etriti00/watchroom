@@ -79,7 +79,7 @@ export class RoomClient {
   private listeners = new Set<Listener>()
   private stateListeners = new Set<(s: PlaybackState, cause: string) => void>()
   private reactionListeners = new Set<(r: { from: string; e: Reaction }) => void>()
-  private lkListeners = new Set<(lk: { url: string; token: string }) => void>()
+  private lkListeners = new Set<(lk: { url: string; token: string; room: string }) => void>()
   private attempt = 0
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private pingSeq = 0
@@ -118,7 +118,7 @@ export class RoomClient {
     return () => this.reactionListeners.delete(cb)
   }
 
-  onLiveKit(cb: (lk: { url: string; token: string }) => void): () => void {
+  onLiveKit(cb: (lk: { url: string; token: string; room: string }) => void): () => void {
     this.lkListeners.add(cb)
     return () => this.lkListeners.delete(cb)
   }
@@ -261,7 +261,7 @@ export class RoomClient {
         this.set({ host: msg.member })
         return
       case 'lk':
-        this.lkListeners.forEach((l) => l({ url: msg.url, token: msg.token }))
+        this.lkListeners.forEach((l) => l({ url: msg.url, token: msg.token, room: msg.room }))
         return
       case 'error':
         this.set({ lastError: { code: msg.code, msg: msg.msg, at: Date.now() } })

@@ -26,10 +26,12 @@ import {
 import {
   liveKitConfigured,
   mintLiveKitToken,
+  closeCall,
   removeFromCall,
   setCallRole,
   type LiveKitEnv,
 } from './livekit.js'
+import { positiveNumberVar } from './config.js'
 import { Bucket, log, randomId, safeEqual, sha256 } from './util.js'
 
 export interface Env extends LiveKitEnv {
@@ -54,6 +56,8 @@ interface Meta {
   hostAwaySince?: number | null
   /** Members ever created in this room, capped so token-less joins cannot churn forever. */
   membersCreated?: number
+  /** Increases on every kick, which moves the call to a new LiveKit room (see onKick). */
+  callEpoch?: number
   settings: Settings
 }
 
@@ -82,6 +86,8 @@ interface Attachment {
   sync: SyncStatus
   drift: number | null
   rtt: number
+  /** This socket has asked for a call token, so it is in (or joining) the call. */
+  inCall?: boolean
   away: boolean
   /** Microphone and camera flags, kept here so they survive hibernation. */
   voice: { mic: boolean; cam: boolean }
@@ -150,12 +156,15 @@ export class Room extends DurableObject<Env> {
       createdAt: now,
       lastActivityAt: now,
       claimHash,
-      claimDeadline: now + Number(this.env.UNCLAIMED_TTL_MS ?? UNCLAIMED_TTL_MS),
+      claimDeadline:
+        now + positiveNumberVar(this.env.UNCLAIMED_TTL_MS, UNCLAIMED_TTL_MS, 'UNCLAIMED_TTL_MS'),
       hostMemberId: null,
       settings: { controlMode: 'everyone', locked: false, waitForBuffering: true, mode },
     }
     await this.ctx.storage.put('meta', this.meta)
-    await this.ctx.storage.setAlarm(now + Number(this.env.UNCLAIMED_TTL_MS ?? UNCLAIMED_TTL_MS))
+    await this.ctx.storage.setAlarm(
+      now + positiveNumberVar(this.env.UNCLAIMED_TTL_MS, UNCLAIMED_TTL_MS, 'UNCLAIMED_TTL_MS'),
+    )
   }
 
   info(): RoomInfo | null {
@@ -482,10 +491,26 @@ export class Room extends DurableObject<Env> {
     await this.persistMember(m)
     for (const s of this.socketsOf(target)) this.closeWs(s, CLOSE.kicked, 'removed')
     log('info', 'kick')
-    // Also drop them from voice and video. A failure is logged inside; the ban itself already holds.
-    if (liveKitConfigured(this.env)) {
-      await removeFromCall(this.env, await this.lkRoomName(), target).catch(() => undefined)
+    if (liveKitConfigured(this.env)) await this.moveCall(target)
+  }
+
+  /**
+   * Removing someone from a LiveKit room does not revoke their token: they could reconnect and
+   * LiveKit would even refresh it. So everyone else moves to a new call room with fresh tokens,
+   * and the old room is closed. The removed member's token only names the old room.
+   */
+  private async moveCall(removed: string): Promise<void> {
+    const old = await this.lkRoomName()
+    this.meta!.callEpoch = (this.meta!.callEpoch ?? 0) + 1
+    await this.ctx.storage.put('meta', this.meta)
+    // Failures are logged inside; the ban and the new room already hold.
+    await removeFromCall(this.env, old, removed).catch(() => undefined)
+    for (const ws of this.ctx.getWebSockets()) {
+      const a = this.att(ws)
+      if (a?.inCall && a.memberId && a.memberId !== removed) await this.sendCallToken(ws, a)
     }
+    await closeCall(this.env, old).catch(() => undefined)
+    log('info', 'call.moved')
   }
 
   private async onHostTransfer(ws: WebSocket, a: Attachment, to: string) {
@@ -501,6 +526,14 @@ export class Room extends DurableObject<Env> {
     }
     const member = this.members.get(a.memberId!)
     if (!member) return this.closeWs(ws, CLOSE.invalidToken, 'membership expired')
+    a.inCall = true
+    ws.serializeAttachment(a)
+    await this.sendCallToken(ws, a)
+  }
+
+  private async sendCallToken(ws: WebSocket, a: Attachment): Promise<void> {
+    const member = this.members.get(a.memberId!)
+    if (!member) return
     const room = await this.lkRoomName()
     const token = await mintLiveKitToken(this.env, room, member.id, member.name, this.isHost(a))
     this.send(ws, { t: 'lk', url: this.env.LIVEKIT_URL!, token, room })
@@ -524,7 +557,11 @@ export class Room extends DurableObject<Env> {
       now,
       waitSince: this.playback.waitSince,
       excused: this.playback.excused,
-      waitTimeoutMs: Number(this.env.WAIT_TIMEOUT_MS ?? WAIT_TIMEOUT_MS),
+      waitTimeoutMs: positiveNumberVar(
+        this.env.WAIT_TIMEOUT_MS,
+        WAIT_TIMEOUT_MS,
+        'WAIT_TIMEOUT_MS',
+      ),
       members: players.map((p) => ({ id: p.memberId!, status: p.status, since: p.statusSince })),
     })
     if (d.kind === 'pause') void this.autoPause(d.waitingFor)
@@ -591,9 +628,13 @@ export class Room extends DurableObject<Env> {
     }
     // The buffering wait timer lives in memory; the alarm backs up its deadline across evictions.
     if (this.playback.autoPaused && this.playback.waitSince !== null) {
-      due.push(this.playback.waitSince + Number(this.env.WAIT_TIMEOUT_MS ?? WAIT_TIMEOUT_MS))
+      due.push(
+        this.playback.waitSince +
+          positiveNumberVar(this.env.WAIT_TIMEOUT_MS, WAIT_TIMEOUT_MS, 'WAIT_TIMEOUT_MS'),
+      )
     }
-    if (sockets.length === 0) due.push(now + Number(this.env.IDLE_EXPIRY_MS ?? 86_400_000))
+    if (sockets.length === 0)
+      due.push(now + positiveNumberVar(this.env.IDLE_EXPIRY_MS, 86_400_000, 'IDLE_EXPIRY_MS'))
     if (due.length) await this.ctx.storage.setAlarm(Math.max(now + 10, Math.min(...due)))
   }
 
@@ -613,7 +654,7 @@ export class Room extends DurableObject<Env> {
       log('info', 'room.unclaimed')
       return this.destroy()
     }
-    const idleMs = Number(this.env.IDLE_EXPIRY_MS ?? 86_400_000)
+    const idleMs = positiveNumberVar(this.env.IDLE_EXPIRY_MS, 86_400_000, 'IDLE_EXPIRY_MS')
     if (sockets.length === 0 && now - meta.lastActivityAt >= idleMs) {
       log('info', 'room.expired')
       return this.destroy()
@@ -661,12 +702,13 @@ export class Room extends DurableObject<Env> {
   }
 
   private hostGraceMs(): number {
-    return Number(this.env.HOST_GRACE_MS ?? 30_000)
+    return positiveNumberVar(this.env.HOST_GRACE_MS, 30_000, 'HOST_GRACE_MS')
   }
 
-  /** LiveKit room name, derived from the Durable Object id so it never reveals the room id. */
+  /** LiveKit room name, from the Durable Object id and call epoch; it never reveals the room id. */
   private async lkRoomName(): Promise<string> {
-    return `wr-${(await sha256(this.ctx.id.toString())).slice(0, 16)}`
+    const epoch = this.meta?.callEpoch ?? 0
+    return `wr-${(await sha256(`${this.ctx.id.toString()}:${epoch}`)).slice(0, 16)}`
   }
 
   // ------------------------------------------------------------------ helpers
@@ -758,7 +800,7 @@ export class Room extends DurableObject<Env> {
   }
 
   private maxMembersEver(): number {
-    return Number(this.env.MAX_MEMBERS_EVER ?? MAX_MEMBERS_EVER)
+    return positiveNumberVar(this.env.MAX_MEMBERS_EVER, MAX_MEMBERS_EVER, 'MAX_MEMBERS_EVER')
   }
 
   private allow(connId: string, kind: keyof typeof RATES): boolean {

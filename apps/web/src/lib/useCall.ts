@@ -40,6 +40,8 @@ const INITIAL: CallState = {
   error: null,
 }
 
+const CAMERA_CAPTURE = { resolution: { width: 640, height: 360 } }
+
 /**
  * LiveKit voice, camera and tab share. Connects as a listener on join (no devices),
  * and only publishes the microphone or camera after an explicit click.
@@ -47,6 +49,9 @@ const INITIAL: CallState = {
 export function useCall(client: RoomClient, enabled: boolean) {
   const [state, setState] = useState<CallState>(INITIAL)
   const roomRef = useRef<Room | null>(null)
+  // What the user turned on, kept apart from the room: when the call moves, the old room may
+  // already have stopped its tracks before the new token arrives.
+  const wantRef = useRef({ mic: false, cam: false })
 
   const refresh = useCallback(() => {
     const room = roomRef.current
@@ -100,10 +105,22 @@ export function useCall(client: RoomClient, enabled: boolean) {
     }
     let cancelled = false
     setState((s) => ({ ...s, status: 'connecting' }))
-    const connect = async ({ url, token }: { url: string; token: string }) => {
-      if (cancelled || roomRef.current) return
+    let callRoom: string | null = null
+    const connect = async (grant: { url: string; token: string; room: string }) => {
+      if (cancelled || grant.room === callRoom) return
+      // A new call room means someone was removed and the call moved. Rejoin with the same mic
+      // and camera; a tab share needs a fresh click, so it stops.
+      const previous = roomRef.current
+      const keep = { ...wantRef.current }
+      callRoom = grant.room
       const room = new Room({ adaptiveStream: true, dynacast: true })
       roomRef.current = room
+      if (previous) {
+        for (const p of previous.remoteParticipants.values())
+          for (const pub of p.audioTrackPublications.values())
+            pub.track?.detach().forEach((el) => el.remove())
+        await previous.disconnect()
+      }
       const events = [
         RoomEvent.ParticipantConnected,
         RoomEvent.ParticipantDisconnected,
@@ -132,13 +149,18 @@ export function useCall(client: RoomClient, enabled: boolean) {
       room.on(RoomEvent.TrackUnsubscribed, (track) => {
         if (track.kind === Track.Kind.Audio) track.detach().forEach((el) => el.remove())
       })
-      room.on(RoomEvent.Disconnected, () => setState((s) => ({ ...s, status: 'off' })))
+      room.on(RoomEvent.Disconnected, () => {
+        if (roomRef.current === room) setState((s) => ({ ...s, status: 'off' }))
+      })
       try {
-        await room.connect(url, token)
-        if (cancelled) {
+        await room.connect(grant.url, grant.token)
+        if (cancelled || roomRef.current !== room) {
           await room.disconnect()
           return
         }
+        if (keep.mic) await room.localParticipant.setMicrophoneEnabled(true)
+        if (keep.cam) await room.localParticipant.setCameraEnabled(true, CAMERA_CAPTURE)
+        if (keep.mic || keep.cam) client.voice(keep.mic, keep.cam)
         setState((s) => ({ ...s, status: 'connected', error: null }))
         refresh()
         // Audio playback may need a user gesture; unlock now if allowed, else on the next click.
@@ -146,7 +168,9 @@ export function useCall(client: RoomClient, enabled: boolean) {
         const unlock = () => void room.startAudio().catch(() => {})
         window.addEventListener('pointerdown', unlock, { once: true })
       } catch {
+        if (roomRef.current !== room) return
         roomRef.current = null
+        callRoom = null
         setState((s) => ({ ...s, status: 'error' }))
       }
     }
@@ -167,12 +191,10 @@ export function useCall(client: RoomClient, enabled: boolean) {
       if (!room) return
       try {
         if (kind === 'mic') await room.localParticipant.setMicrophoneEnabled(on)
-        else
-          await room.localParticipant.setCameraEnabled(on, {
-            resolution: { width: 640, height: 360 },
-          })
+        else await room.localParticipant.setCameraEnabled(on, CAMERA_CAPTURE)
         refresh()
         const lp = room.localParticipant
+        wantRef.current = { mic: lp.isMicrophoneEnabled, cam: lp.isCameraEnabled }
         client.voice(lp.isMicrophoneEnabled, lp.isCameraEnabled)
       } catch {
         setState((s) => ({ ...s, error: 'denied' }))

@@ -68,3 +68,35 @@ test('a host shares a browser tab and the guest watches it live', async ({ brows
   await host.ctx.close()
   await guest.ctx.close()
 })
+
+test('after someone is removed, everyone else stays in the call with their camera on', async ({
+  browser,
+}) => {
+  const host = await newPerson(browser, 'Alex')
+  const guest = await newPerson(browser, 'Sam')
+  const other = await newPerson(browser, 'Kim')
+  const url = await startParty(host.page, 'Alex')
+  await joinParty(guest.page, url, 'Sam')
+  await joinParty(other.page, url, 'Kim')
+
+  const cam = host.page.getByRole('button', { name: 'Camera (C)', pressed: false })
+  await expect(cam).toBeVisible({ timeout: 15_000 })
+  await cam.click()
+  const hostTile = other.page.getByRole('figure').filter({ hasText: 'Alex' })
+  await expect(hostTile.locator('video')).toBeVisible({ timeout: 15_000 })
+
+  await host.page.getByRole('tab', { name: /People/ }).click()
+  await host.page.getByRole('button', { name: 'Remove: Sam' }).click()
+  await host.page.getByRole('button', { name: 'Remove Sam' }).click()
+
+  // The call moves to a new room; the host's camera comes back on and Kim still sees it.
+  await expect(host.page.getByRole('button', { name: 'Camera (C)', pressed: true })).toBeVisible()
+  await expect
+    .poll(() => hostTile.locator('video').evaluate((v: HTMLVideoElement) => v.videoWidth), {
+      timeout: 15_000,
+    })
+    .toBeGreaterThan(0)
+  await host.ctx.close()
+  await guest.ctx.close()
+  await other.ctx.close()
+})

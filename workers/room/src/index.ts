@@ -1,3 +1,4 @@
+import { positiveNumberVar } from './config.js'
 import { Hono } from 'hono'
 import { CreateRoomRequest, RoomId, type CreateRoomResponse } from '@watchroom/protocol'
 import { Room, type Env } from './room.js'
@@ -13,7 +14,7 @@ interface WorkerEnv extends Env {
 }
 
 function rateScale(env: WorkerEnv): number {
-  const n = Number(env.RATE_LIMIT_SCALE ?? 1)
+  const n = positiveNumberVar(env.RATE_LIMIT_SCALE, 1, 'RATE_LIMIT_SCALE')
   return Number.isFinite(n) && n >= 1 ? n : 1
 }
 

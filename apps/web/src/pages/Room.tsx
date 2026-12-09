@@ -260,10 +260,14 @@ function LiveRoom({
     fullscreen,
   })
 
+  // A rejected seat is forgotten so the next visit asks for a name instead of failing again.
+  const seatRejected = snap.phase === 'ended' && snap.endReason === 'invalid_token'
+  useEffect(() => {
+    if (seatRejected) tokens.clear(roomId)
+  }, [seatRejected, roomId])
+
   if (snap.phase === 'ended') {
-    // A rejected seat is forgotten so the next visit asks for a name instead of failing again.
     if (snap.endReason === 'invalid_token') {
-      tokens.clear(roomId)
       return <Ended reason="invalid_token" onRetry={() => window.location.reload()} />
     }
     return <Ended reason={snap.endReason ?? 'not_found'} />

@@ -23,7 +23,9 @@ Watch together, in sync. Sync mode keeps everyone's own streaming tab (YouTube, 
 
 ## Extension (sideload)
 
-`pnpm --filter @watchroom/extension build`, then load `apps/extension/.output/chrome-mv3-sideload`. Store builds use `WXT_APP_ORIGINS=https://your.domain pnpm --filter @watchroom/extension build:store`, which refuses to build without it as an unpacked extension (`chrome://extensions`, developer mode). Open a party, then open a supported site and click "Watch with your party".
+`pnpm --filter @watchroom/extension build`, then load `apps/extension/.output/chrome-mv3-sideload` as an unpacked extension (`chrome://extensions`, developer mode). Open a party, then open a supported site and click "Watch with your party".
+
+Store builds need the app's origin: `WXT_APP_ORIGINS=https://your.domain pnpm --filter @watchroom/extension build:store`. Without it the build refuses to run.
 
 ## Checks
 

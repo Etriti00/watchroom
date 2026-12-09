@@ -69,7 +69,10 @@ async function roomService(
 ): Promise<void> {
   if (!liveKitConfigured(env)) return
   const base = env.LIVEKIT_URL!.replace(/^ws(s?):\/\//, 'http$1://').replace(/\/$/, '')
-  const token = await sign(env, { video: { room, roomAdmin: true } }, null, '1m')
+  // roomAdmin covers participants in this room only. Deleting a room needs roomCreate, which is
+  // not room scoped, so only DeleteRoom gets it. The token stays server side and lives 1 minute.
+  const grant = method === 'DeleteRoom' ? { room, roomCreate: true } : { room, roomAdmin: true }
+  const token = await sign(env, { video: grant }, null, '1m')
   const res = await fetch(`${base}/twirp/livekit.RoomService/${method}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
@@ -82,7 +85,7 @@ async function roomService(
   }
 }
 
-/** Disconnect someone from the call and refuse their current token's reconnects. */
+/** Disconnect someone from the call. This does not revoke their token; see Room.moveCall. */
 export async function removeFromCall(
   env: LiveKitEnv,
   room: string,
@@ -92,6 +95,16 @@ export async function removeFromCall(
     await roomService(env, room, 'RemoveParticipant', { identity })
   } catch (err) {
     log('error', 'lk.remove_failed', { error: String(err) })
+    throw err
+  }
+}
+
+/** Close a call room, disconnecting everyone in it. */
+export async function closeCall(env: LiveKitEnv, room: string): Promise<void> {
+  try {
+    await roomService(env, room, 'DeleteRoom', {})
+  } catch (err) {
+    log('error', 'lk.close_failed', { error: String(err) })
     throw err
   }
 }
