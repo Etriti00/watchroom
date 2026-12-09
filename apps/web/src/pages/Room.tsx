@@ -139,6 +139,14 @@ function LiveRoom({ roomId, name, claim }: { roomId: string; name: string; claim
     void detectExtension().then(setExtension)
   }, [])
 
+  // With the extension installed, bind it to this room automatically so streaming tabs
+  // offer "Watch with your party" without any extra step.
+  useEffect(() => {
+    const token = client.memberToken
+    if (!extension || snap.phase !== 'live' || !token) return
+    void bindExtension({ roomId, name, token, wsUrl: wsUrl(roomId) })
+  }, [extension, snap.phase, client, roomId, name])
+
   // The web app only drives playback for link and YouTube sources.
   const kind = snap.playback.source?.kind
   useEffect(() => {

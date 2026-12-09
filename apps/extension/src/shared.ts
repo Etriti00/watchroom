@@ -1,0 +1,44 @@
+import { z } from 'zod'
+import { RoomId, Token } from '@watchroom/protocol'
+
+export { APP_ORIGINS } from './origins'
+import { APP_ORIGINS } from './origins'
+
+export const Binding = z.object({
+  roomId: RoomId,
+  token: Token,
+  name: z.string().min(1).max(32),
+  wsUrl: z.string().url(),
+})
+export type Binding = z.infer<typeof Binding>
+
+/** A WebSocket URL is acceptable only for one of our app hosts and the room socket path. */
+export function wsUrlAllowed(raw: string): boolean {
+  try {
+    const u = new URL(raw)
+    const httpOrigin = `${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}`
+    return (
+      (u.protocol === 'ws:' || u.protocol === 'wss:') &&
+      APP_ORIGINS.includes(httpOrigin) &&
+      /^\/v1\/rooms\/[A-Za-z0-9_-]{22}\/ws$/.test(u.pathname)
+    )
+  } catch {
+    return false
+  }
+}
+
+/** Messages from content scripts to the background. */
+export const RuntimeRequest = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('bridge'), payload: z.unknown() }),
+  z.object({ kind: z.literal('getBinding') }),
+  z.object({ kind: z.literal('openTitle'), mediaId: z.string().max(200) }),
+])
+export type RuntimeRequest = z.infer<typeof RuntimeRequest>
+
+/** Frames on the `ws` port between a content script and the background relay. */
+export const PortFrame = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('open') }),
+  z.object({ type: z.literal('message'), data: z.string().max(65_536) }),
+  z.object({ type: z.literal('close'), code: z.number().int() }),
+])
+export type PortFrame = z.infer<typeof PortFrame>

@@ -248,8 +248,7 @@ export const RoomInfo = z.object({
 export type RoomInfo = z.infer<typeof RoomInfo>
 
 // ---------------------------------------------------------------- extension bridge (web app <-> extension)
-export const BRIDGE_SOURCE_APP = 'watchroom-app'
-export const BRIDGE_SOURCE_EXT = 'watchroom-ext'
+export { BRIDGE_SOURCE_APP, BRIDGE_SOURCE_EXT } from './constants.js'
 export const BridgeToExtension = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ext.ping') }),
   z.strictObject({

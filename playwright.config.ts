@@ -14,6 +14,8 @@ export default defineConfig({
   },
   projects: [
     { name: 'api', testDir: 'tests/api' },
+    // Loads the built extension (pnpm --filter @watchroom/extension build) into persistent contexts.
+    { name: 'extension', testDir: 'tests/extension' },
     {
       name: 'ui',
       testDir: 'tests/e2e',
@@ -31,7 +33,7 @@ export default defineConfig({
   ],
   webServer: {
     // Serves the built web app and the API from one origin, exactly like production.
-    command: `pnpm --filter @watchroom/web build && pnpm --filter @watchroom/room exec wrangler dev --port ${PORT} --ip 127.0.0.1 --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var APP_ORIGINS:http://localhost:5173`,
+    command: `pnpm --filter @watchroom/web build && pnpm --filter @watchroom/extension build:e2e && pnpm --filter @watchroom/room exec wrangler dev --port ${PORT} --ip 127.0.0.1 --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var APP_ORIGINS:http://localhost:5173`,
     url: `http://127.0.0.1:${PORT}/health/live`,
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

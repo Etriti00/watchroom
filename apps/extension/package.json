@@ -1,0 +1,24 @@
+{
+  "name": "@watchroom/extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "zip": "wxt zip",
+    "typecheck": "wxt prepare && tsc -p .",
+    "postinstall": "wxt prepare",
+    "build:e2e": "wxt build --mode e2e"
+  },
+  "dependencies": {
+    "@watchroom/client": "workspace:*",
+    "@watchroom/protocol": "workspace:*",
+    "@watchroom/sync-core": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "wxt": "^0.21.5"
+  }
+}
