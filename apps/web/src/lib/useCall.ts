@@ -126,9 +126,12 @@ export function useCall(client: RoomClient, enabled: boolean) {
           await room.disconnect()
           return
         }
-        await room.startAudio().catch(() => {})
         setState((s) => ({ ...s, status: 'connected', error: null }))
         refresh()
+        // Audio playback may need a user gesture; unlock now if allowed, else on the next click.
+        void room.startAudio().catch(() => {})
+        const unlock = () => void room.startAudio().catch(() => {})
+        window.addEventListener('pointerdown', unlock, { once: true })
       } catch {
         roomRef.current = null
         setState((s) => ({ ...s, status: 'error' }))
