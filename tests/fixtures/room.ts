@@ -158,13 +158,14 @@ function fitLine(samples: Sample[]) {
   const rate = stp / stt
   const at = (t: number) => meanPos + rate * (t - meanT)
   const maxResidual = Math.max(...samples.map((s) => Math.abs(s.pos - at(s.t))))
-  return { at, maxResidual }
+  return { at, rate, maxResidual }
 }
 
 /**
  * Sync between two players measured on each one's fitted playback line, so single frame timing
  * (33 ms at 30 fps) is not counted as sync error. The residual shows whether a line describes
- * the playback at all: a stutter shows up there.
+ * the playback at all: a stutter shows up there. The fitted rates are reported, not asserted:
+ * both players may legitimately speed up together after a shared CPU stall.
  */
 export function lineFitSync(a: Sample[], b: Sample[]) {
   const fa = fitLine(a)
@@ -173,6 +174,7 @@ export function lineFitSync(a: Sample[], b: Sample[]) {
   return {
     p95: diffs[Math.ceil(diffs.length * 0.95) - 1] ?? Infinity,
     maxResidual: Math.max(fa.maxResidual, fb.maxResidual),
+    rates: [fa.rate, fb.rate] as const,
   }
 }
 

@@ -74,6 +74,7 @@ test.describe('watch party', () => {
           { type: 'sync p95 ms', description: sync.p95.toFixed(1) },
           { type: 'max residual ms', description: sync.maxResidual.toFixed(1) },
           { type: 'settle wait ms', description: settleMs.toFixed(0) },
+          { type: 'fitted rates', description: sync.rates.map((r) => r.toFixed(4)).join(' / ') },
         )
       expect(sync.p95).toBeLessThan(50)
       // Each player runs smoothly: no frame strays from its line by more than the sync budget,
