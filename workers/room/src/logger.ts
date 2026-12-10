@@ -4,7 +4,7 @@
  * ids and exception messages never reach a log line.
  */
 
-export type Service = 'room-worker' | 'room-do'
+export type Service = 'room-worker' | 'room-do' | 'room-metrics'
 export type Level = 'info' | 'warn' | 'error'
 
 /** Fixed codes naming the handler that failed. */

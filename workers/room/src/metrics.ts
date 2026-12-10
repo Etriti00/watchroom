@@ -5,6 +5,7 @@
  * URL or room id. Emission never throws: a missing binding is a no op, and a failed write is
  * logged once per isolate without its message.
  */
+import { CLOSE } from '@watchroom/protocol'
 import { isLocal, type ConfigEnv } from './config.js'
 import { createLogger } from './logger.js'
 
@@ -39,7 +40,7 @@ export interface Metrics {
   emit(point: MetricPoint): void
 }
 
-const log = createLogger('room-do')
+const log = createLogger('room-metrics')
 let warnedWriteFailure = false
 
 export function createMetrics(env: MetricsEnv, roomHash?: string): Metrics {
@@ -62,6 +63,25 @@ export function createMetrics(env: MetricsEnv, roomHash?: string): Metrics {
       }
     },
   }
+}
+
+const KNOWN_CLOSE_CODES: ReadonlySet<number> = new Set([
+  1000,
+  1001,
+  1005,
+  1006,
+  1011,
+  ...Object.values(CLOSE),
+])
+
+/** A close code as a dimension; clients choose codes, so unknown ones collapse to `other`. */
+export function closeCodeLabel(code: number): string {
+  return KNOWN_CLOSE_CODES.has(code) ? String(code) : 'other'
+}
+
+/** Drift reported by a client, bounded so one player cannot skew a room's percentiles. */
+export function driftValue(drift: number | null | undefined): number {
+  return Math.min(Math.abs(drift ?? 0), 3_600_000)
 }
 
 /** Status class of an HTTP response, for example `2xx`. */

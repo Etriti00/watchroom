@@ -6,7 +6,8 @@ The room Worker writes one Workers Analytics Engine data point per event to the 
 
 * Emission never throws. Without the binding it does nothing; a failed write is logged once per isolate as `metrics.write`, without the error message.
 * No point carries a name, token, URL or room id. Rooms are identified only by `roomHash` (a keyed HMAC of the Durable Object id, ADR 0014). HTTP points use route templates, never raw paths.
-* At most two points per Durable Object invocation (a status message that changes sync class and completes the first in sync report), far under the platform limit of 250.
+* A message or close writes at most three points. The alarm's hello timeout sweep writes one per pending socket, so it is bounded by the pending connection cap of hardening 17j2. Writes past the platform limit of 250 per invocation are dropped and caught, never thrown.
+* Client chosen values are bounded: close codes outside the known set become `other`, and drift is clamped to one hour.
 * Tests: `METRICS_ECHO=1` prints each point as a `{"metric":...}` log line. It is honoured only when `ENVIRONMENT=local`. Journey J9 (`tests/api/metrics.spec.ts`) checks a scripted session against this schema.
 
 ## Schema
@@ -22,7 +23,7 @@ The room Worker writes one Workers Analytics Engine data point per event to the 
 
 | Event (`blob1`) | `blob2` | `blob3` | `double1` | `double2` |
 |---|---|---|---|---|
-| `http` | route template (`/v1/rooms`, `/v1/rooms/:id`, `ws`, `health`) | status class (`2xx` to `5xx`) | latency ms | 0 |
+| `http` | route template (`/v1/rooms`, `/v1/rooms/:id`, `ws`, `health`, `/v1/other`) | status class (`2xx` to `5xx`) | latency ms | 0 |
 | `ws_close` | close code | client kind (`web`, `ext`, `none`) | socket lifetime ms | 0 |
 | `hello` | `ok` or `fail:<reason>` | client kind | ms from open to hello handled | online members after |
 | `control` | action | none | lead ms (`control_to_effective_ms`) | online members |

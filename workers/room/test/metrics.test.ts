@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createMetrics, routeTemplate, statusClass, syncTransition } from '../src/metrics'
+import {
+  closeCodeLabel,
+  createMetrics,
+  driftValue,
+  routeTemplate,
+  statusClass,
+  syncTransition,
+} from '../src/metrics'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -82,5 +89,20 @@ describe('createMetrics', () => {
     expect(JSON.parse(lines.mock.calls[0]![0] as string)).toEqual({
       metric: { index: 'abcd', blobs: ['http', 'none', 'none'], doubles: [0, 0] },
     })
+  })
+})
+
+describe('client chosen values', () => {
+  it('keeps known close codes and collapses the rest', () => {
+    expect([1000, 1006, 4404, 3999, 4999].map(closeCodeLabel)).toEqual([
+      '1000',
+      '1006',
+      '4404',
+      'other',
+      'other',
+    ])
+  })
+  it('clamps drift to an hour and makes it absolute', () => {
+    expect([-250, 1e308, null, undefined].map(driftValue)).toEqual([250, 3_600_000, 0, 0])
   })
 })

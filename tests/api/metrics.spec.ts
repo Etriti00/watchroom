@@ -42,6 +42,12 @@ test('a scripted session emits the documented metrics', async () => {
   await host.next('state', (s) => s.cause === 'auto_wait', 8000)
   guest.send({ t: 'status', s: 'ready', sync: 'in_sync', d: 10 })
   await host.next('state', (s) => s.cause === 'auto_resume', 5000)
+  // A second stall, this time ended by the host pressing play.
+  guest.send({ t: 'status', s: 'buffering', sync: 'behind', d: 800 })
+  await host.next('state', (s) => s.cause === 'auto_wait', 8000)
+  host.send({ t: 'ctl', id: 'p2', a: 'play', br: 2 })
+  await host.next('state', (s) => s.state.playing && s.cause === 'user', 5000)
+  guest.send({ t: 'status', s: 'ready', sync: 'in_sync', d: 10 })
 
   // A chat flood trips the per connection limit.
   for (let i = 0; i < 12; i++) guest.send({ t: 'chat', cid: `f${i}`, text: 'flood' })
@@ -50,6 +56,12 @@ test('a scripted session emits the documented metrics', async () => {
   await guest.waitClose()
   host.close()
   await host.waitClose()
+
+  // A lookup of a party that does not exist.
+  const missing = await fetch(
+    `${API}/v1/rooms/${randomBytes(16).toString('base64url').slice(0, 22)}`,
+  )
+  expect(missing.status).toBe(404)
 
   const mine = (event: string) => (m: MetricLine) => m.index === roomHash && m.blobs[0] === event
   const expectPoint = async (event: string, pred: (m: MetricLine) => boolean = () => true) => {
@@ -61,15 +73,20 @@ test('a scripted session emits the documented metrics', async () => {
   await expectPoint('room', (m) => m.blobs[1] === 'created')
   await expectPoint(
     'hello',
-    (m) => m.blobs[1] === 'ok' && m.blobs[2] === 'web' && m.doubles[1] >= 1,
+    (m) => m.blobs[1] === 'ok' && m.blobs[2] === 'web' && m.doubles[1] === 2,
   )
   for (const action of ['load', 'play'])
     await expectPoint('control', (m) => m.blobs[1] === action && m.doubles[0] > 0)
   await expectPoint('wait', (m) => m.blobs[1] === 'auto' && m.doubles[0] > 0 && m.doubles[1] === 1)
+  await expectPoint('wait', (m) => m.blobs[1] === 'user' && m.doubles[0] > 0 && m.doubles[1] === 1)
   await expectPoint('rate_limited', (m) => m.blobs[1] === 'chat')
   await expectPoint('sync_interval', (m) => m.blobs[1] === 'in_sync' && m.blobs[2] === 'web')
   await expectPoint('join_to_in_sync', (m) => m.blobs[1] === 'web' && m.doubles[0] >= 0)
   await expectPoint('ws_close', (m) => /^\d{4}$/.test(m.blobs[1]) && m.blobs[2] === 'web')
+
+  await expect
+    .poll(() => metricLines().some((m) => m.blobs[0] === 'room_info_miss' && m.blobs[1] === 'info'))
+    .toBe(true)
 
   // HTTP points carry only route templates and status classes.
   const http = metricLines().filter((m) => m.blobs[0] === 'http')
