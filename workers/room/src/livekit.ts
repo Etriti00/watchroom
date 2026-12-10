@@ -1,5 +1,7 @@
 import { SignJWT } from 'jose'
-import { log } from './util.js'
+import { createLogger } from './logger.js'
+
+const log = createLogger('room-do')
 
 export interface LiveKitEnv {
   LIVEKIT_URL?: string
@@ -94,7 +96,7 @@ export async function removeFromCall(
   try {
     await roomService(env, room, 'RemoveParticipant', { identity })
   } catch (err) {
-    log('error', 'lk.remove_failed', { error: String(err) })
+    log.error('lk.remove', err)
     throw err
   }
 }
@@ -104,7 +106,7 @@ export async function closeCall(env: LiveKitEnv, room: string): Promise<void> {
   try {
     await roomService(env, room, 'DeleteRoom', {})
   } catch (err) {
-    log('error', 'lk.close_failed', { error: String(err) })
+    log.error('lk.close', err)
     throw err
   }
 }
@@ -127,7 +129,7 @@ export async function setCallRole(
       },
     })
   } catch (err) {
-    log('error', 'lk.update_failed', { error: String(err) })
+    log.error('lk.update', err)
     throw err
   }
 }

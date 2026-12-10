@@ -31,18 +31,13 @@ import {
   setCallRole,
   type LiveKitEnv,
 } from './livekit.js'
-import { positiveNumberVar } from './config.js'
-import { Bucket, log, randomId, safeEqual, sha256 } from './util.js'
+import { logSalt, testOverride, type ConfigEnv } from './config.js'
+import { createLogger, roomHash, type Logger, type Reason } from './logger.js'
+import { Bucket, randomId, safeEqual, sha256 } from './util.js'
 
-export interface Env extends LiveKitEnv {
+/** Timing overrides in ConfigEnv apply only in local (see config.ts); production uses defaults. */
+export interface Env extends LiveKitEnv, ConfigEnv {
   ROOM: DurableObjectNamespace<Room>
-  CREATE_CODE?: string
-  /** Timing overrides, set only by the local E2E environment. Production uses the defaults. */
-  HOST_GRACE_MS?: string
-  IDLE_EXPIRY_MS?: string
-  UNCLAIMED_TTL_MS?: string
-  WAIT_TIMEOUT_MS?: string
-  MAX_MEMBERS_EVER?: string
 }
 
 interface Meta {
@@ -137,15 +132,22 @@ export class Room extends DurableObject<Env> {
   private violations = new Map<string, number[]>()
   private waitTimer: ReturnType<typeof setTimeout> | null = null
 
+  /** Bound to this room's roomHash once the constructor's async setup runs. */
+  private log: Logger = createLogger('room-do')
+
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     void ctx.blockConcurrencyWhile(async () => {
+      this.log = createLogger('room-do', {
+        roomHash: await roomHash(logSalt(env), ctx.id.toString()),
+      })
       this.meta = (await ctx.storage.get<Meta>('meta')) ?? null
       const pb = await ctx.storage.get<PlaybackRecord>('playback')
       if (pb) this.playback = { ...pb, excused: pb.excused ?? [] }
       const ms = (await ctx.storage.list<StoredMember>({ prefix: MEMBER_KEY })).values()
       for (const m of ms) this.members.set(m.id, m)
       this.chat = (await ctx.storage.get<ChatMessage[]>('chat')) ?? []
+      this.log.info('do.wake', { count: this.members.size })
     })
   }
 
@@ -159,14 +161,13 @@ export class Room extends DurableObject<Env> {
       createdAt: now,
       lastActivityAt: now,
       claimHash,
-      claimDeadline:
-        now + positiveNumberVar(this.env.UNCLAIMED_TTL_MS, UNCLAIMED_TTL_MS, 'UNCLAIMED_TTL_MS'),
+      claimDeadline: now + testOverride(this.env, 'UNCLAIMED_TTL_MS', UNCLAIMED_TTL_MS),
       hostMemberId: null,
       settings: { controlMode: 'everyone', locked: false, waitForBuffering: true, mode },
     }
     await this.ctx.storage.put('meta', this.meta)
     await this.ctx.storage.setAlarm(
-      now + positiveNumberVar(this.env.UNCLAIMED_TTL_MS, UNCLAIMED_TTL_MS, 'UNCLAIMED_TTL_MS'),
+      now + testOverride(this.env, 'UNCLAIMED_TTL_MS', UNCLAIMED_TTL_MS),
     )
   }
 
@@ -205,12 +206,25 @@ export class Room extends DurableObject<Env> {
       openedAt: Date.now(),
     }
     server.serializeAttachment(att)
+    this.log.info('ws.open', {
+      requestId: request.headers.get('x-request-id') ?? undefined,
+      connId: att.connId,
+    })
     // The alarm enforces the hello deadline even if the object hibernates.
     await this.armAlarm()
     return new Response(null, { status: 101, webSocket: client })
   }
 
   override async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
+    try {
+      await this.handleMessage(ws, raw)
+    } catch (err) {
+      this.log.error('do.message', err, { connId: this.att(ws)?.connId })
+      throw err
+    }
+  }
+
+  private async handleMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
     const a = this.att(ws)
     if (!a) return
     if (typeof raw !== 'string' || raw.length > LIMITS.frameBytes) {
@@ -274,7 +288,10 @@ export class Room extends DurableObject<Env> {
     }
   }
 
-  override async webSocketClose(ws: WebSocket): Promise<void> {
+  override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
+    const a = this.att(ws)
+    if (a)
+      this.log.info('ws.close', { connId: a.connId, code, durationMs: Date.now() - a.openedAt })
     // Answer the client's close frame, or its socket waits in CLOSING and never reconnects.
     try {
       ws.close(1000, 'closed')
@@ -315,30 +332,32 @@ export class Room extends DurableObject<Env> {
 
   private async onHello(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'hello' }>) {
     const meta = this.meta
-    if (!meta) return this.closeWs(ws, CLOSE.notFound, 'room not found')
-    if (a.memberId !== null) return this.closeWs(ws, CLOSE.badHello, 'duplicate hello')
+    if (!meta) return this.helloFail(ws, a, CLOSE.notFound, 'room not found', 'not_found')
+    if (a.memberId !== null)
+      return this.helloFail(ws, a, CLOSE.badHello, 'duplicate hello', 'duplicate')
     if (msg.pv[0] > PROTOCOL_VERSION || msg.pv[1] < PROTOCOL_VERSION) {
       this.send(ws, {
         t: 'error',
         code: 'unsupported_version',
         msg: 'Please update the app or extension.',
       })
-      return this.closeWs(ws, CLOSE.badHello, 'unsupported version')
+      return this.helloFail(ws, a, CLOSE.badHello, 'unsupported version', 'version')
     }
     let member: StoredMember | undefined
     let newToken: string | undefined
     if (msg.token) {
       const h = await sha256(msg.token)
       member = [...this.members.values()].find((m) => safeEqual(m.tokenHash, h))
-      if (!member) return this.closeWs(ws, CLOSE.invalidToken, 'invalid token')
-      if (member.banned) return this.closeWs(ws, CLOSE.kicked, 'removed')
+      if (!member)
+        return this.helloFail(ws, a, CLOSE.invalidToken, 'invalid token', 'invalid_token')
+      if (member.banned) return this.helloFail(ws, a, CLOSE.kicked, 'removed', 'banned')
     } else {
-      if (meta.settings.locked) return this.closeWs(ws, CLOSE.locked, 'locked')
+      if (meta.settings.locked) return this.helloFail(ws, a, CLOSE.locked, 'locked', 'locked')
       if (
         this.onlineMemberIds().size >= LIMITS.maxMembers ||
         (meta.membersCreated ?? 0) >= this.maxMembersEver()
       )
-        return this.closeWs(ws, CLOSE.full, 'full')
+        return this.helloFail(ws, a, CLOSE.full, 'full', 'full')
       meta.membersCreated = (meta.membersCreated ?? 0) + 1
       newToken = randomId(16)
       member = {
@@ -381,7 +400,7 @@ export class Room extends DurableObject<Env> {
       lkAvailable: liveKitConfigured(this.env),
     })
     this.broadcastMember(member.id, 'join', ws)
-    log('info', 'hello.ok', { role: a.role, kind: msg.client.kind, resumed: !newToken })
+    this.log.info('hello.ok', { role: a.role, kind: msg.client.kind, resumed: !newToken })
   }
 
   private async onControl(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'ctl' }>) {
@@ -438,7 +457,7 @@ export class Room extends DurableObject<Env> {
       cause: msg.a === 'load' ? 'load' : 'user',
       ack: msg.id,
     })
-    log('info', 'control.applied', { action: msg.a, lead, revision: next.revision })
+    this.log.info('control.applied', { action: msg.a, lead, revision: next.revision })
   }
 
   private onStatus(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'status' }>) {
@@ -489,7 +508,7 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put('meta', meta)
     this.broadcast({ t: 'settings', settings: meta.settings, by: a.memberId! })
     if (patch.waitForBuffering === false) this.evaluateWait()
-    log('info', 'settings.changed', { keys: Object.keys(patch) })
+    this.log.info('settings.changed', { keys: Object.keys(patch) })
   }
 
   private async onKick(ws: WebSocket, a: Attachment, target: string) {
@@ -500,7 +519,7 @@ export class Room extends DurableObject<Env> {
     m.banned = true
     await this.persistMember(m)
     for (const s of this.socketsOf(target)) this.closeWs(s, CLOSE.kicked, 'removed')
-    log('info', 'kick')
+    this.log.info('kick')
     if (liveKitConfigured(this.env)) await this.moveCall(target)
   }
 
@@ -520,7 +539,7 @@ export class Room extends DurableObject<Env> {
       if (a?.inCall && a.memberId && a.memberId !== removed) await this.sendCallToken(ws, a)
     }
     await this.closeOldCall(old)
-    log('info', 'call.moved')
+    this.log.info('call.moved')
   }
 
   private async onHostTransfer(ws: WebSocket, a: Attachment, to: string) {
@@ -550,7 +569,7 @@ export class Room extends DurableObject<Env> {
     // The call moved while signing: this token names the old room, and the move sends a new one.
     if ((this.meta?.callEpoch ?? 0) !== epoch) return
     this.send(ws, { t: 'lk', url: this.env.LIVEKIT_URL!, token, room })
-    log('info', 'lk.token')
+    this.log.info('lk.token')
   }
 
   // ------------------------------------------------------------------ buffering policy
@@ -570,11 +589,7 @@ export class Room extends DurableObject<Env> {
       now,
       waitSince: this.playback.waitSince,
       excused: this.playback.excused,
-      waitTimeoutMs: positiveNumberVar(
-        this.env.WAIT_TIMEOUT_MS,
-        WAIT_TIMEOUT_MS,
-        'WAIT_TIMEOUT_MS',
-      ),
+      waitTimeoutMs: testOverride(this.env, 'WAIT_TIMEOUT_MS', WAIT_TIMEOUT_MS),
       members: players.map((p) => ({ id: p.memberId!, status: p.status, since: p.statusSince })),
     })
     if (d.kind === 'pause') void this.autoPause(d.waitingFor)
@@ -602,7 +617,7 @@ export class Room extends DurableObject<Env> {
     }
     await this.ctx.storage.put('playback', this.playback)
     this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_wait' })
-    log('info', 'wait.start', { count: waitingFor.length })
+    this.log.info('wait.start', { count: waitingFor.length })
     await this.armAlarm()
   }
 
@@ -615,7 +630,7 @@ export class Room extends DurableObject<Env> {
       : { ...this.playback, autoPaused: false, waitSince: null, waitingFor: [], excused }
     await this.ctx.storage.put('playback', this.playback)
     this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_resume' })
-    log('info', 'wait.end', { by })
+    this.log.info('wait.end', { reason: by })
   }
 
   // ------------------------------------------------------------------ alarms and lifecycle
@@ -663,17 +678,22 @@ export class Room extends DurableObject<Env> {
     }
     // The buffering wait timer lives in memory; the alarm backs up its deadline across evictions.
     if (this.playback.autoPaused && this.playback.waitSince !== null) {
-      due.push(
-        this.playback.waitSince +
-          positiveNumberVar(this.env.WAIT_TIMEOUT_MS, WAIT_TIMEOUT_MS, 'WAIT_TIMEOUT_MS'),
-      )
+      due.push(this.playback.waitSince + testOverride(this.env, 'WAIT_TIMEOUT_MS', WAIT_TIMEOUT_MS))
     }
-    if (sockets.length === 0)
-      due.push(now + positiveNumberVar(this.env.IDLE_EXPIRY_MS, 86_400_000, 'IDLE_EXPIRY_MS'))
+    if (sockets.length === 0) due.push(now + testOverride(this.env, 'IDLE_EXPIRY_MS', 86_400_000))
     if (due.length) await this.ctx.storage.setAlarm(Math.max(now + 10, Math.min(...due)))
   }
 
   override async alarm(): Promise<void> {
+    try {
+      await this.runAlarm()
+    } catch (err) {
+      this.log.error('do.alarm', err)
+      throw err
+    }
+  }
+
+  private async runAlarm(): Promise<void> {
     const meta = this.meta
     if (!meta) return
     await this.retryStaleCalls()
@@ -687,12 +707,12 @@ export class Room extends DurableObject<Env> {
       }
     }
     if (meta.claimDeadline && now >= meta.claimDeadline && meta.hostMemberId === null) {
-      log('info', 'room.unclaimed')
+      this.log.info('room.unclaimed')
       return this.destroy()
     }
-    const idleMs = positiveNumberVar(this.env.IDLE_EXPIRY_MS, 86_400_000, 'IDLE_EXPIRY_MS')
+    const idleMs = testOverride(this.env, 'IDLE_EXPIRY_MS', 86_400_000)
     if (sockets.length === 0 && now - meta.lastActivityAt >= idleMs) {
-      log('info', 'room.expired')
+      this.log.info('room.expired')
       return this.destroy()
     }
     if (this.playback.autoPaused) this.evaluateWait()
@@ -727,7 +747,7 @@ export class Room extends DurableObject<Env> {
     this.meta!.hostMemberId = memberId
     await this.ctx.storage.put('meta', this.meta)
     this.broadcast({ t: 'host', member: memberId, reason })
-    log('info', 'host.changed', { reason })
+    this.log.info('host.changed', { reason })
     // Screen share permission follows the host role in the call. Failures are logged inside.
     if (liveKitConfigured(this.env)) {
       const room = await this.lkRoomName()
@@ -738,7 +758,7 @@ export class Room extends DurableObject<Env> {
   }
 
   private hostGraceMs(): number {
-    return positiveNumberVar(this.env.HOST_GRACE_MS, 30_000, 'HOST_GRACE_MS')
+    return testOverride(this.env, 'HOST_GRACE_MS', 30_000)
   }
 
   /** LiveKit room name, from the Durable Object id and call epoch; it never reveals the room id. */
@@ -836,7 +856,7 @@ export class Room extends DurableObject<Env> {
   }
 
   private maxMembersEver(): number {
-    return positiveNumberVar(this.env.MAX_MEMBERS_EVER, MAX_MEMBERS_EVER, 'MAX_MEMBERS_EVER')
+    return testOverride(this.env, 'MAX_MEMBERS_EVER', MAX_MEMBERS_EVER)
   }
 
   private allow(connId: string, kind: keyof typeof RATES): boolean {
@@ -860,7 +880,7 @@ export class Room extends DurableObject<Env> {
     list.push(now)
     this.violations.set(a.connId, list)
     if (list.length >= 10) {
-      log('warn', 'rate_limited.close')
+      this.log.warn('rate_limited', { connId: a.connId })
       this.closeWs(ws, CLOSE.abuse, 'too many messages')
     }
   }
@@ -893,6 +913,11 @@ export class Room extends DurableObject<Env> {
         // Ignore sockets that are closing.
       }
     }
+  }
+
+  private helloFail(ws: WebSocket, a: Attachment, code: number, text: string, reason: Reason) {
+    this.log.info('hello.fail', { connId: a.connId, code, reason })
+    this.closeWs(ws, code, text)
   }
 
   private closeWs(ws: WebSocket, code: number, reason: string) {
