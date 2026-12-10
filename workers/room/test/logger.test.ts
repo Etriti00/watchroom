@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createLogger, errorFields, roomHash, sanitize } from '../src/logger'
 
-const MARKERS = ['CHATMARKER_7f3a', 'https://media.example.test/secret.mp4', 'tok_SECRET123']
+const MARKERS = ['CHATMARKER_7f3a', 'https://media.example.test/secret.mp4', 'TOKENMARKER_9c2e']
 
 afterEach(() => vi.restoreAllMocks())
 
