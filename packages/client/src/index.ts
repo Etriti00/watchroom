@@ -30,10 +30,20 @@ export function bindPlayer(client: RoomClient, adapter: PlayerAdapter, opts: Bin
   })
   session.apply(client.getSnapshot().playback)
   const off = client.onState((s) => session.apply(s))
+  // Status is otherwise sent only when it changes, so a player that reconnects while steadily in
+  // sync would stay invisible to the room ("Not watching"). Re-announce once the connection is live
+  // again, after the clock burst, so the drift and rtt reported are fresh.
+  let phase = client.getSnapshot().phase
+  const offPhase = client.subscribe(() => {
+    const next = client.getSnapshot().phase
+    if (next !== phase && next === 'live') session.resendStatus()
+    phase = next
+  })
   return {
     session,
     dispose() {
       off()
+      offPhase()
       session.dispose()
     },
   }

@@ -236,6 +236,14 @@ export class SyncSession {
     this.ports.sendStatus(status, sync, drift, rtt)
   }
 
+  /**
+   * Report status even if it has not changed. A new connection starts with a default status on
+   * the server that other members never see, so status must be re-announced after a reconnect.
+   */
+  resendStatus(): void {
+    this.report(true)
+  }
+
   dispose(): void {
     this.disposed = true
     if (this.timer !== null) this.ports.clearTimeout(this.timer)
