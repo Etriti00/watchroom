@@ -24,8 +24,8 @@ async function marked(worker: Worker): Promise<boolean | null> {
   return Promise.race([answer.catch(() => null), silent])
 }
 
-/** Stops the extension worker and resolves once a fresh instance of it is running. */
-async function evict(ctx: BrowserContext, page: Page): Promise<void> {
+/** Marks and stops the extension worker; resolves once Chrome has closed it. */
+async function stopWorker(ctx: BrowserContext, page: Page): Promise<Worker> {
   const [found] = ctx.serviceWorkers()
   const worker = found ?? (await ctx.waitForEvent('serviceworker'))
   await worker.evaluate((m) => {
@@ -38,12 +38,7 @@ async function evict(ctx: BrowserContext, page: Page): Promise<void> {
   expect(target, 'the extension worker has a CDP target').toBeTruthy()
   await cdp.send('Target.closeTarget', { targetId: target!.targetId })
   await cdp.detach()
-  await expect
-    .poll(() => marked(worker), {
-      message: 'a fresh worker (without the mark) answers again',
-      timeout: RECONNECT_BUDGET_MS,
-    })
-    .toBe(false)
+  return worker
 }
 
 /** Resumed extension hellos in one room, from the test Worker's log. */
@@ -54,18 +49,7 @@ function extensionHellos(roomHash: string): number {
   ).length
 }
 
-/** Positions sampled over about two seconds; each must be later than the one before. */
-async function positions(page: Page): Promise<number[]> {
-  return page.evaluate(async () => {
-    const v = document.querySelector('video')!
-    const out: number[] = []
-    for (let i = 0; i < 10; i++) {
-      out.push(v.currentTime)
-      await new Promise((r) => setTimeout(r, 200))
-    }
-    return out
-  })
-}
+const position = (page: Page) => page.evaluate(() => document.querySelector('video')!.currentTime)
 
 test('playback survives the extension service worker being stopped three times', async () => {
   test.setTimeout(120_000)
@@ -104,17 +88,24 @@ test('playback survives the extension service worker being stopped three times',
 
     for (let round = 1; round <= 3; round++) {
       const hellosBefore = extensionHellos(roomHash)
-      const replaced = evict(guestCtx, guestTab)
-      const pos = await positions(guestTab)
-      for (let i = 1; i < pos.length; i++)
-        expect(pos[i]!, `round ${round}: video advances while the worker restarts`).toBeGreaterThan(
-          pos[i - 1]!,
+      const worker = await stopWorker(guestCtx, guestTab)
+      // From the stop until a fresh worker answers and the room saw the player's new hello, the
+      // video must keep advancing. The new hello proves the room noticed (no pass on a stale view).
+      const deadline = Date.now() + RECONNECT_BUDGET_MS
+      let last = await position(guestTab)
+      let samples = 0
+      for (;;) {
+        await guestTab.waitForTimeout(200)
+        const now = await position(guestTab)
+        expect(now, `round ${round}: video advances while the worker restarts`).toBeGreaterThan(
+          last,
         )
-      await replaced
-      // The room really saw the player come back (not a pass on a status that never changed).
-      await expect
-        .poll(() => extensionHellos(roomHash), { timeout: RECONNECT_BUDGET_MS })
-        .toBeGreaterThan(hellosBefore)
+        last = now
+        samples++
+        const back = (await marked(worker)) === false && extensionHellos(roomHash) > hellosBefore
+        if (back && samples >= 5) break
+        expect(Date.now(), `round ${round}: worker and room connection back`).toBeLessThan(deadline)
+      }
       await expect(samStatus, `round ${round}: guest back in sync`).toContainText('In sync', {
         timeout: RECONNECT_BUDGET_MS,
       })
