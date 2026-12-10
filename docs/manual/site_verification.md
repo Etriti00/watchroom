@@ -64,14 +64,16 @@ Run every step from profile A, then repeat steps 2 to 5 from profile B.
 | 8   | Ad break (YouTube, Prime Video, Hulu)                                                                                                                                                                      | The party tab shows "Waiting for ..." and both resume in sync after the ad                                                                              |
 | 9   | Buffering: in profile B's DevTools, set the network to "Offline" and keep it there until B's video actually stalls (streaming players keep a buffer, so this can take a while). Wait about 5 s, then go back online | The party tab shows "Waiting for ..." about 3 s after the stall, then both resume in sync. If B stays stalled for 60 s, the room resumes without B; that is expected |
 | 10  | Different title: in profile B, close the streaming tab, open another episode in a new tab and click "Watch with your party" there | B's overlay says "The party is watching a different title."; clicking "Open it" reloads the tab on A's title, then B clicks "Watch with your party" again and resyncs |
-| 11  | Next episode (autoplay or the site's next button) on A | B is offered the new title; after "Open it" and "Watch with your party", both resume in sync |
+| 11  | Next episode (autoplay or the site's next button) on A | B is offered the new title ("Open it", then "Watch with your party"), or B's player advances on its own; both end on the same episode and resume in sync |
 | 12  | Reload the streaming tab in B, then click "Watch with your party" again                                                                                                                                    | B resyncs within a few seconds of the click                                                                                                             |
 | 13  | Close and reopen the browser in B, then open the invite link again                                                                                                                                         | B rejoins the same party                                                                                                                                |
 | 14  | Netflix only: seek several times quickly                                                                                                                                                                   | No Netflix error page (M7375); playback continues in sync                                                                                               |
 
-A tab that binds to the party never changes the party's title, so step 10 works under either
-control mode. A tab that was already bound and then moves to another episode does move the
-party when its member may control playback; step 11 relies on that.
+Once the party has a title, a tab that binds to it never changes it, so step 10 works under
+either control mode. A tab that was already bound and then moves to another episode without a
+full page reload does move the party when its member may control playback; step 11 relies on
+that. If a site reloads the whole page for the next episode, write that in the Notes column
+instead of failing step 11.
 
 ## Sites and browsers
 
