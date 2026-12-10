@@ -18,16 +18,20 @@ export class Html5Adapter implements PlayerAdapter {
 
   /**
    * requestVideoFrameCallback gives the media time of the frame actually presented,
-   * which is more precise than currentTime. Extrapolate from it between frames.
+   * which is more precise than currentTime. Extrapolate from it between frames, starting
+   * from when the frame was shown: the callback itself can run a vsync late, and stamping
+   * frames with the callback time made the reading jump by about 17 ms between ticks.
    */
   private watchFrames(): void {
     const v = this.video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number
+      requestVideoFrameCallback?: (
+        cb: (now: number, meta: { mediaTime: number; expectedDisplayTime?: number }) => void,
+      ) => number
     }
     if (!v.requestVideoFrameCallback) return
-    const onFrame = (_now: number, meta: { mediaTime: number }) => {
+    const onFrame = (now: number, meta: { mediaTime: number; expectedDisplayTime?: number }) => {
       if (this.disposed) return
-      this.frameTime = { media: meta.mediaTime * 1000, at: performance.now() }
+      this.frameTime = { media: meta.mediaTime * 1000, at: meta.expectedDisplayTime ?? now }
       this.rvfcHandle = v.requestVideoFrameCallback(onFrame)
     }
     this.rvfcHandle = v.requestVideoFrameCallback(onFrame)
