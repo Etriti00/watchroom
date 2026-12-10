@@ -3,6 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import {
   MEDIA_URL,
   joinParty,
+  lineFitSync,
   loadLink,
   newPerson,
   offsetP95,
@@ -66,9 +67,18 @@ test.describe('watch party', () => {
         sampleVideo(host.page, 25, 120),
         sampleVideo(guest.page, 25, 120),
       ])
-      const p95 = offsetP95(a, b)
-      test.info().annotations.push({ type: 'sync p95 ms', description: p95.toFixed(1) })
-      expect(p95).toBeLessThan(50)
+      const sync = lineFitSync(a, b)
+      test
+        .info()
+        .annotations.push(
+          { type: 'sync p95 ms', description: sync.p95.toFixed(1) },
+          { type: 'max residual ms', description: sync.maxResidual.toFixed(1) },
+        )
+      expect(sync.p95).toBeLessThan(50)
+      // Each player runs smoothly at normal speed: no frame strays from its line by more than
+      // the sync budget, which a stutter of a few frames would.
+      expect(sync.maxResidual).toBeLessThan(50)
+      for (const rate of sync.rates) expect(Math.abs(rate - 1)).toBeLessThan(0.01)
 
       // The guest pauses with Space; the host follows.
       await guest.page.keyboard.press('Space')

@@ -139,6 +139,41 @@ export async function sampleVideo(page: Page, count: number, gapMs: number) {
   )
 }
 
+type Sample = { t: number; pos: number }
+
+/** Least squares line through (wall clock, media position) samples. */
+function fitLine(samples: Sample[]) {
+  const n = samples.length
+  const meanT = samples.reduce((sum, s) => sum + s.t, 0) / n
+  const meanPos = samples.reduce((sum, s) => sum + s.pos, 0) / n
+  let stt = 0
+  let stp = 0
+  for (const s of samples) {
+    stt += (s.t - meanT) ** 2
+    stp += (s.t - meanT) * (s.pos - meanPos)
+  }
+  const rate = stp / stt
+  const at = (t: number) => meanPos + rate * (t - meanT)
+  const maxResidual = Math.max(...samples.map((s) => Math.abs(s.pos - at(s.t))))
+  return { at, rate, maxResidual }
+}
+
+/**
+ * Sync between two players measured on each one's fitted playback line, so single frame timing
+ * (33 ms at 30 fps) is not counted as sync error. The residuals and rates show whether a line
+ * describes the playback at all: a stutter or a speed correction shows up there.
+ */
+export function lineFitSync(a: Sample[], b: Sample[]) {
+  const fa = fitLine(a)
+  const fb = fitLine(b)
+  const diffs = [...a, ...b].map((s) => Math.abs(fa.at(s.t) - fb.at(s.t))).sort((x, y) => x - y)
+  return {
+    p95: diffs[Math.ceil(diffs.length * 0.95) - 1] ?? Infinity,
+    maxResidual: Math.max(fa.maxResidual, fb.maxResidual),
+    rates: [fa.rate, fb.rate],
+  }
+}
+
 /** p95 absolute offset between two players, interpolating B at A's sample times. */
 export function offsetP95(
   a: Array<{ t: number; pos: number }>,
