@@ -208,7 +208,7 @@ A command that does not change the resulting state (pause while paused, same rat
 * `drift = actualPosition - expectedPosition` (positive means ahead). Smooth with the median of the last 3 samples.
 * Skip evaluation when: paused, seeking, buffering, in an ad, `readyState < HAVE_FUTURE_DATA`, or within 500 ms after a command execution.
 * `|drift| < 20 ms` and not currently correcting: do nothing. The threshold is under half the 50 ms inter viewer goal, so two viewers resting on opposite sides of the room timeline still meet it.
-* Correcting with rate (adapter `rate` capability is `continuous`): `rate = baseRate * (1 - clamp(drift / 4000 ms, -0.05, 0.05))`. Correction ends when `|drift| < 15 ms` (hysteresis), and the rate returns to `baseRate`.
+* Correcting with rate (adapter `rate` capability is `continuous`): `rate = baseRate * (1 - clamp(drift / 1000 ms, -0.05, 0.05))`, so 20 ms of drift runs at 2 % off speed and closes in about a second; a gentler gain (for example 4000 ms) settles too slowly to finish within a few seconds. Correction ends when `|drift| < 15 ms` (hysteresis), and the rate returns to `baseRate`.
 * `|drift| >= hardSeekThreshold` (default 1500 ms, adapter overridable): hard seek to `expected(now) + seekLatencyEstimate`, then enter a 1 s cool down.
 * Adapter without rate control (`rate: "none"`, or `"discrete"` as with the YouTube IFrame API): seek only, with the adapter's declared tolerance (default 300 ms), and a minimum interval of 5 s between corrections to avoid seek loops.
 * At most one hard seek per 5 s unless the user caused the divergence; three hard seeks in 30 s moves the member to `resyncing` and shows "Having trouble staying in sync" with a "Reload player" action.
