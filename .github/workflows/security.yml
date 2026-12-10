@@ -12,10 +12,32 @@ permissions:
   contents: read
 
 concurrency:
-  group: security-${{ github.ref }}
-  cancel-in-progress: true
+  # Scheduled runs get their own group so a push never cancels the weekly scan.
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  suppressions:
+    name: Scanner suppressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Refuse ignore files and inline suppressions
+        # Both scanners honour ignore files and inline markers, so one added comment could turn a
+        # red scan green. Exceptions belong in reviewed config (.gitleaks.toml) instead.
+        run: |
+          status=0
+          for f in .gitleaksignore .semgrepignore; do
+            if [ -e "$f" ]; then echo "::error file=$f::$f is not allowed"; status=1; fi
+          done
+          if git grep -n -I -e 'gitleaks:allow' -e 'nosemgrep' -- ':!.github/workflows/security.yml'; then
+            echo "::error::Inline scanner suppressions are not allowed"; status=1
+          fi
+          exit $status
+
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest
@@ -49,11 +71,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Scan (all severities reported, only ERROR fails)
+      - name: Scan (all severities reported; high, critical and scan errors fail)
         run: |
-          semgrep scan --metrics off \
+          semgrep scan --metrics off --disable-nosem \
             --config p/typescript --config p/javascript --config p/nodejs --config p/owasp-top-ten \
             --text --json-output semgrep.json
-          errors=$(python3 -c "import json; print(sum(r['extra']['severity'] == 'ERROR' for r in json.load(open('semgrep.json'))['results']))")
-          echo "Findings at ERROR severity: ${errors}"
-          test "${errors}" -eq 0
+          python3 .github/scripts/semgrep_gate.py semgrep.json

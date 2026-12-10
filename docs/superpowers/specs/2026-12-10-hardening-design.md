@@ -587,7 +587,7 @@ Every PR that adds or edits a workflow sets `permissions` to the minimum per job
 ### 17a `ci: secret scanning, static analysis, dependency updates`
 
 Scope:
-* `.github/workflows/security.yml` with jobs `secrets` (full history checkout with `persist-credentials: false`, gitleaks release binary at a pinned version, checksum verified in the job, `--redact`) and `semgrep` (`persist-credentials: false`, container `semgrep/semgrep` from Docker Hub pinned by digest, metrics off, rule sets for TypeScript, JavaScript, Node.js and OWASP top ten; all severities reported, the job fails only on severity ERROR, so only high and critical findings fail). No CodeQL job (private repository, ADR 0015; adding one after a switch to public is one job). Triggers: pull request, push to main, weekly schedule.
+* `.github/workflows/security.yml` with jobs `secrets` (full history checkout with `persist-credentials: false`, gitleaks release binary at a pinned version, checksum verified in the job, `--redact`) and `semgrep` (`persist-credentials: false`, container `semgrep/semgrep` from Docker Hub pinned by digest, metrics off, rule sets for TypeScript, JavaScript, Node.js and OWASP top ten; all severities reported; ERROR, HIGH, CRITICAL, unknown severities and scan errors fail, per ADR 0015; inline suppressions disabled and rejected by a separate job). No CodeQL job (private repository, ADR 0015; adding one after a switch to public is one job). Triggers: pull request, push to main, weekly schedule.
 * `.gitleaks.toml` with the default rules. No allowlist was needed: the full history scan found nothing, placeholders included. Any future entry is an exact pattern with a comment, never a path wide ignore.
 * `.github/dependabot.yml`: `npm` (see A8 for the unverified pnpm 12 support and the fallback) and `github-actions`, weekly, grouped, with a cap on open PRs.
 * Add `ci.yml` hardening in the same PR: `persist-credentials: false` on both existing checkouts.
@@ -595,7 +595,7 @@ Scope:
 
 Acceptance:
 * The workflow is green on the PR itself.
-* Evidence in the PR description that gitleaks fails on a canary secret in a scratch branch (link, not merged) and that Semgrep fails on a seeded ERROR severity example and does not fail on a WARNING one.
+* Evidence in the PR description that gitleaks fails on a canary secret (delivered as local runs with the same pinned versions instead of a pushed scratch branch, to save Actions minutes) and that Semgrep fails on a seeded ERROR severity example and does not fail on a WARNING one.
 * No existing finding is waived silently: any finding at ERROR severity is either fixed in this PR or listed with an issue.
 * Workflow permissions default to read only; every third party action is pinned to a SHA with the version in a comment. The first Dependabot run result for A8 is recorded.
 

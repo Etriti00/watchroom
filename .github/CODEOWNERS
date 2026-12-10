@@ -1,0 +1,3 @@
+# Changes to CI, scanner configuration and ownership rules need the owner's review.
+/.github/ @Etriti00
+/.gitleaks.toml @Etriti00
