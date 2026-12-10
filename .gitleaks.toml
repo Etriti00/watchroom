@@ -1,0 +1,8 @@
+# gitleaks configuration (ADR 0015).
+# Uses the default rule set. No allowlist: a full history scan with gitleaks 8.30.1
+# found nothing, including the documented placeholders (devkey, secret, LOG_SALT=change-me).
+# Any future allowlist entry must be an exact regex with a comment, never a path wide ignore.
+title = "watchroom"
+
+[extend]
+useDefault = true

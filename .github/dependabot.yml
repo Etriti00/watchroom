@@ -1,0 +1,32 @@
+version: 2
+updates:
+  # pnpm workspace (pnpm@12, assumption A8 in the hardening design: verified on the first run).
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Skip versions younger than a week: most malicious releases are pulled within days.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 3
+    groups:
+      dev-dependencies:
+        dependency-type: development
+        update-types: [minor, patch]
+      production-dependencies:
+        dependency-type: production
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    # Skip versions younger than a week: most malicious releases are pulled within days.
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ['*']
