@@ -8,6 +8,7 @@ import {
   offsetP95,
   sampleVideo,
   startParty,
+  waitUntilSettled,
 } from '../fixtures/room'
 
 test.describe('watch party', () => {
@@ -56,10 +57,11 @@ test.describe('watch party', () => {
       await expect(gv).toHaveJSProperty('paused', false)
       await expect(hv).toHaveJSProperty('paused', false)
 
-      // Let the drift controller settle over 3 s of real playback, then compare positions.
+      // Play for 3 s, wait until the drift controller has finished correcting, then compare.
       await expect
         .poll(() => hv.evaluate((v: HTMLVideoElement) => v.currentTime))
         .toBeGreaterThan(3)
+      await waitUntilSettled([host.page, guest.page])
       const [a, b] = await Promise.all([
         sampleVideo(host.page, 25, 120),
         sampleVideo(guest.page, 25, 120),

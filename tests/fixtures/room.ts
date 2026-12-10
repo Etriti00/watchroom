@@ -68,6 +68,38 @@ export async function loadLink(page: Page, url = MEDIA_URL): Promise<void> {
   await page.getByRole('button', { name: 'Play', exact: true }).click()
 }
 
+/**
+ * Resolves once every page's video has played at normal speed for `quietMs` in a row, which
+ * means the drift controller has finished its corrections and sync can be measured.
+ */
+export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs = 15_000) {
+  await Promise.all(
+    pages.map((p) =>
+      p.evaluate(
+        ({ quietMs, timeoutMs }) =>
+          new Promise<void>((resolve, reject) => {
+            const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
+            const started = performance.now()
+            let calmSince = started
+            const id = setInterval(() => {
+              const now = performance.now()
+              // The adapter leaves rates within 0.0005 of the target alone.
+              if (v.paused || Math.abs(v.playbackRate - 1) > 0.0005) calmSince = now
+              if (now - calmSince >= quietMs) {
+                clearInterval(id)
+                resolve()
+              } else if (now - started > timeoutMs) {
+                clearInterval(id)
+                reject(new Error(`drift controller still correcting after ${timeoutMs} ms`))
+              }
+            }, 50)
+          }),
+        { quietMs, timeoutMs },
+      ),
+    ),
+  )
+}
+
 /** Sample (wall clock, media time) pairs in the page so two pages can be compared on a shared clock. */
 export async function sampleVideo(page: Page, count: number, gapMs: number) {
   return page.evaluate(
