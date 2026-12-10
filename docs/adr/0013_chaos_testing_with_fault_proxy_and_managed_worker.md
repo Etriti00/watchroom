@@ -1,6 +1,6 @@
 # ADR 0013: Chaos testing with a TCP fault proxy and a managed, restartable worker process
 
-Status: Proposed (2026-12-10)
+Status: Proposed (2026-12-10), revised after review round 1
 
 ## Context
 
@@ -10,11 +10,11 @@ The parent design (section 7) lists failure behavior for socket drops, Durable O
 
 Faults are injected between the client and the system, or by controlling the process, never inside the Worker or Durable Object:
 
-* **`ChaosProxy`** (`tests/fixtures/chaos.ts`): a small `node:net` TCP proxy in front of `wrangler dev`. Browsers and `TestClient` connect to the proxy. Modes: pass through, sever all connections (abrupt close), blackhole (keep connections open, forward nothing, simulating a vanished peer), refuse new connections. It forwards bytes unchanged, so `Host` and `Origin` checks behave as in production.
-* **`ManagedWorker`** (`tests/fixtures/worker.ts`): spawns a second `wrangler dev` on its own port with `--persist-to` in a temporary directory and the standard test settings, captures its log, and can stop and restart it. A restart reproduces a Durable Object eviction with a real storage reload, and exercises alarm persistence.
-* **Hibernation** is observed, not forced: the Durable Object constructor logs `do.wake`; the test idles the room and polls for a second `do.wake` for the same `roomHash`. No fixed sleep.
+* **`ChaosProxy`** (`tests/fixtures/chaos.ts`, PR 17e): a small `node:net` TCP proxy in front of `wrangler dev`. Browsers and `TestClient` connect to the proxy. Modes: pass through, sever all connections (abrupt close), blackhole (keep connections open, forward nothing, simulating a vanished peer), refuse new connections. It forwards bytes unchanged, so `Host` and `Origin` checks behave as in production. The blackhole mode is built in 17e and first used by the dead peer fix (17j1), because a silent peer is only a meaningful test once the server can detect it.
+* **`ManagedWorker`** (`tests/fixtures/worker.ts`, PR 17f): spawns a second `wrangler dev` on its own port with `--persist-to` in a temporary directory and chosen `--var` flags, captures its log, and can stop and restart it. A restart reproduces a Durable Object eviction with a real storage reload, and exercises alarm persistence. It is also how the production environment gate is tested end to end (`--var ENVIRONMENT:production`), since the default test server always runs as local.
+* **Hibernation** is observed, not forced: the Durable Object constructor logs `do.wake`; tests idle the room and poll for a further `do.wake` for the same `roomHash`. No fixed sleep. The dead peer test sets its test only timers longer than the local hibernation idle time so the sweep alarm is itself the wake.
 * **Extension service worker eviction** uses a CDP session from Playwright to stop the extension's worker (mechanism confirmed by a spike in PR 17g).
-* Chaos journeys run in their own serial Playwright project.
+* Chaos journeys run in their own serial Playwright project. Estimated added CI time is 3 to 4 minutes on the `e2e` job; 17e measures it, and if the job then passes 15 minutes the project moves to a parallel job.
 
 ## Alternatives considered
 
@@ -25,7 +25,7 @@ Faults are injected between the client and the system, or by controlling the pro
 
 ## Consequences
 
-* No production code changes are needed for chaos testing itself.
+* No production code changes are needed for chaos testing itself; the only runtime additions are the `do.wake` log line and local only timer overrides that are ignored outside local (design section 6.5).
 * The local runtime is not Cloudflare's. Hibernation timing and alarm persistence are assumptions (A1, A2 in the design) checked by spikes; tests assert guarantees, not timings.
-* Tests that need the blackhole mode depend on the dead peer fix (finding F1) and land with it.
-* A second wrangler process increases local test time by its start up (a few seconds) for the restart journeys only.
+* A second wrangler process increases local test time by its start up (a few seconds per start) for the restart journeys only.
+* Actions minutes are a real cost on a private repository; the chaos project is included in the default run only because its measured cost is small (design section 2.5).
