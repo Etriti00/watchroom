@@ -25,7 +25,8 @@ Then, for either setup:
 2. Load the extension in both profiles as an unpacked extension, with developer mode on:
    * Chrome: `chrome://extensions`, folder `apps/extension/.output/chrome-mv3-sideload`.
    * Edge: `edge://extensions`, the same folder.
-   * Firefox: build with `build:firefox` instead, then load
+   * Firefox: build with `pnpm --filter @watchroom/extension build:firefox` instead (with the
+     same `WXT_APP_ORIGINS=...` prefix for a deployed app), then load
      `apps/extension/.output/firefox-mv3-sideload` from `about:debugging`. Firefox lets the user
      withhold site access, so check in the add on's permissions that it may run on the site.
 3. In profile A create a party; in profile B join it with the invite link. Keep the party tab
@@ -42,9 +43,10 @@ the phone recording frame by frame. The design spec also plans a hidden debug ov
 and round trip time, and a `web-ext` smoke test for Firefox; neither is built yet, so this
 checklist does not rely on them.
 
-**Netflix is looser.** Netflix does not allow speed nudging, so its drift is only corrected by a
-seek once it is 300 ms off, at most every 5 s. On Netflix, "Behind" or "Ahead" up to 0.3 s is
-expected; the bound in steps 1, 3 and 6 is 300 ms instead of 100 ms.
+**Netflix is looser.** The extension does not nudge playback speed on Netflix, so its drift is
+only corrected by a seek once it is 300 ms off, at most every 5 s. On Netflix, wherever a step
+expects "In sync", "Behind 0.2 s" or "Ahead 0.2 s" (up to 0.3 s) also passes. Pauses land with
+an exact seek, so step 3 keeps its bound.
 
 ## Checklist per site
 
@@ -58,17 +60,18 @@ Run every step from profile A, then repeat steps 2 to 5 from profile B.
 | 4   | Seek forward and back with the site's own scrubber                                                                                                                                                         | Both land on the same scene and resume "In sync"                                                                                                        |
 | 5   | The site's keyboard shortcuts (space, arrows)                                                                                                                                                              | Same as steps 2 to 4                                                                                                                                    |
 | 6   | Steady play for 5 minutes                                                                                                                                                                                  | Status stays "In sync"; no repeated stutter or audible speed change                                                                                     |
-| 7   | Speed correction (not Netflix): in profile B, open the streaming tab's console and run `document.querySelector('video').currentTime += 0.2`                                                                | B shows "In sync" again within a few seconds, with no visible jump                                                                                      |
+| 7   | Speed correction (not Netflix): in profile B, open the streaming tab's console and run `document.querySelector('video').currentTime += 0.15` (on YouTube use `'video.html5-main-video'`) | B shows "In sync" again within a few seconds, with no second jump back |
 | 8   | Ad break (YouTube, Prime Video, Hulu)                                                                                                                                                                      | The party tab shows "Waiting for ..." and both resume in sync after the ad                                                                              |
-| 9   | Buffering: in profile B's DevTools, set the network to "Offline" for about 5 s, then back                                                                                                                  | The party tab shows "Waiting for ..." after about 3 s, then both resume in sync. If B stays stalled for 60 s, the room resumes without B; that is expected |
-| 10  | Different title: in party settings ("Party settings") choose "Only the host controls" with A as host. In profile B, open another episode in a new tab and click "Watch with your party" there               | B's overlay says "The party is watching a different title."; clicking "Open it" opens A's title and B resumes in sync                                   |
-| 11  | Next episode (autoplay or the site's next button) on A                                                                                                                                                     | B is offered the new title, and both resume in sync after B opens it                                                                                    |
+| 9   | Buffering: in profile B's DevTools, set the network to "Offline" and keep it there until B's video actually stalls (streaming players keep a buffer, so this can take a while). Wait about 5 s, then go back online | The party tab shows "Waiting for ..." about 3 s after the stall, then both resume in sync. If B stays stalled for 60 s, the room resumes without B; that is expected |
+| 10  | Different title: in profile B, close the streaming tab, open another episode in a new tab and click "Watch with your party" there | B's overlay says "The party is watching a different title."; clicking "Open it" reloads the tab on A's title, then B clicks "Watch with your party" again and resyncs |
+| 11  | Next episode (autoplay or the site's next button) on A | B is offered the new title; after "Open it" and "Watch with your party", both resume in sync |
 | 12  | Reload the streaming tab in B, then click "Watch with your party" again                                                                                                                                    | B resyncs within a few seconds of the click                                                                                                             |
 | 13  | Close and reopen the browser in B, then open the invite link again                                                                                                                                         | B rejoins the same party                                                                                                                                |
 | 14  | Netflix only: seek several times quickly                                                                                                                                                                   | No Netflix error page (M7375); playback continues in sync                                                                                               |
 
-With "Everyone can control" (the default), opening another episode from a bound tab moves the
-whole party to it. That is intended, which is why step 10 switches to host control first.
+A tab that binds to the party never changes the party's title, so step 10 works under either
+control mode. A tab that was already bound and then moves to another episode does move the
+party when its member may control playback; step 11 relies on that.
 
 ## Sites and browsers
 
