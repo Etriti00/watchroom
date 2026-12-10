@@ -165,7 +165,15 @@ describe('ClockEstimator', () => {
 
 describe('DriftController', () => {
   it('ignores small drift', () => {
-    expect(new DriftController('continuous').step(1030, 1000, 0)).toEqual({ kind: 'none' })
+    expect(new DriftController('continuous').step(1015, 1000, 0)).toEqual({ kind: 'none' })
+  })
+  it('corrects 25 ms of drift so two viewers never rest more than 50 ms apart', () => {
+    // One viewer resting 25 ms ahead and another 25 ms behind are 50 ms apart, which is the
+    // inter viewer goal, so neither may sit there uncorrected.
+    const ahead = new DriftController('continuous').step(1025, 1000, 0)
+    const behind = new DriftController('continuous').step(975, 1000, 0)
+    expect(ahead.kind === 'rate' && ahead.rate < 1).toBe(true)
+    expect(behind.kind === 'rate' && behind.rate > 1).toBe(true)
   })
   it('slows down when ahead and speeds up when behind', () => {
     const ahead = new DriftController('continuous').step(1200, 1000, 0)

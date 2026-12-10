@@ -14,7 +14,7 @@ export interface DriftConfig {
 }
 
 export const DEFAULT_DRIFT: DriftConfig = {
-  ignoreBelowMs: 40,
+  ignoreBelowMs: 20,
   settleBelowMs: 15,
   hardSeekMs: 1500,
   rateSpan: 0.05,
