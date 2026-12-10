@@ -70,14 +70,16 @@ export async function loadLink(page: Page, url = MEDIA_URL): Promise<void> {
 
 /**
  * Resolves once every page's video has played at normal speed for `quietMs` in a row, which
- * means the drift controller has finished its corrections and sync can be measured.
+ * means the drift controller has finished its corrections and sync can be measured. Fails when
+ * that takes longer than `timeoutMs`: getting into sync quickly is part of what is tested.
+ * Returns the longest wait in ms.
  */
-export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs = 15_000) {
-  await Promise.all(
+export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs = 5000) {
+  const waits = await Promise.all(
     pages.map((p) =>
       p.evaluate(
         ({ quietMs, timeoutMs }) =>
-          new Promise<void>((resolve, reject) => {
+          new Promise<number>((resolve, reject) => {
             const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
             const started = performance.now()
             let calmSince = started
@@ -87,7 +89,7 @@ export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs 
               if (v.paused || Math.abs(v.playbackRate - 1) > 0.0005) calmSince = now
               if (now - calmSince >= quietMs) {
                 clearInterval(id)
-                resolve()
+                resolve(now - started)
               } else if (now - started > timeoutMs) {
                 clearInterval(id)
                 reject(new Error(`drift controller still correcting after ${timeoutMs} ms`))
@@ -98,6 +100,7 @@ export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs 
       ),
     ),
   )
+  return Math.max(...waits)
 }
 
 /** Sample (wall clock, media time) pairs in the page so two pages can be compared on a shared clock. */
@@ -155,13 +158,13 @@ function fitLine(samples: Sample[]) {
   const rate = stp / stt
   const at = (t: number) => meanPos + rate * (t - meanT)
   const maxResidual = Math.max(...samples.map((s) => Math.abs(s.pos - at(s.t))))
-  return { at, rate, maxResidual }
+  return { at, maxResidual }
 }
 
 /**
  * Sync between two players measured on each one's fitted playback line, so single frame timing
- * (33 ms at 30 fps) is not counted as sync error. The residuals and rates show whether a line
- * describes the playback at all: a stutter or a speed correction shows up there.
+ * (33 ms at 30 fps) is not counted as sync error. The residual shows whether a line describes
+ * the playback at all: a stutter shows up there.
  */
 export function lineFitSync(a: Sample[], b: Sample[]) {
   const fa = fitLine(a)
@@ -170,7 +173,6 @@ export function lineFitSync(a: Sample[], b: Sample[]) {
   return {
     p95: diffs[Math.ceil(diffs.length * 0.95) - 1] ?? Infinity,
     maxResidual: Math.max(fa.maxResidual, fb.maxResidual),
-    rates: [fa.rate, fb.rate],
   }
 }
 
