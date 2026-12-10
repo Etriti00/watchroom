@@ -179,8 +179,10 @@ export function useCall(client: RoomClient, enabled: boolean) {
         if (keep.mic) await lp.setMicrophoneEnabled(true)
         if (keep.cam) await lp.setCameraEnabled(true, CAMERA_CAPTURE)
       } catch {
-        setState((s) => ({ ...s, error: 'denied' }))
+        if (!cancelled && roomRef.current === room) setState((s) => ({ ...s, error: 'denied' }))
       }
+      // The call may have been left or moved while the devices were coming back.
+      if (cancelled || roomRef.current !== room) return
       wantRef.current = { mic: lp.isMicrophoneEnabled, cam: lp.isCameraEnabled }
       if (keep.mic || keep.cam) client.voice(lp.isMicrophoneEnabled, lp.isCameraEnabled)
       refresh()

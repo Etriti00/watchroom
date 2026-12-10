@@ -3,6 +3,8 @@ import { initialState } from '@watchroom/sync-core'
 import { RoomClient, type SocketLike } from '../src/room-client'
 
 const TRUE_OFFSET = 5000
+/** Long enough for every burst ping to be sent, not long enough for the steady ping. */
+const PING_BURST_SPAN = 500
 
 /** A socket whose frames the test reads and answers by hand. */
 class ScriptedSocket implements SocketLike {
@@ -84,6 +86,8 @@ describe('RoomClient clock burst', () => {
     const rest = socket.pings().slice(1)
     expect(rest).toHaveLength(7)
     for (const p of rest) answer(p, 13, p.c + 26)
+    // The last answer ends the burst at once, well before the 3 s deadline.
+    expect(client.getSnapshot().phase).toBe('live')
     setLocal(3000)
     vi.advanceTimersByTime(2300)
     expect(client.getSnapshot().phase).toBe('live')
@@ -105,6 +109,3 @@ describe('RoomClient clock burst', () => {
     client.close()
   })
 })
-
-/** Long enough for every burst ping to be sent, not long enough for the steady ping. */
-const PING_BURST_SPAN = 500

@@ -147,7 +147,7 @@ describe('ClockEstimator', () => {
     for (let i = 0; i < 4; i++) c.addSample(i * 60, i * 60 + 20 + 5000, i * 60 + 40)
     c.update()
     expect(c.offset).toBe(5000)
-    // The window keeps its fastest samples, so start over with the same round trip and a new offset.
+    // Push all 16 old samples out of the window: same round trip, new offset.
     for (let i = 0; i < 16; i++)
       c.addSample(1000 + i * 60, 1000 + i * 60 + 20 + 5100, 1000 + i * 60 + 40)
     c.update()

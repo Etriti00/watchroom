@@ -251,7 +251,8 @@ export class RoomClient {
         if (sent === undefined) return
         this.pending.delete(msg.i)
         this.lastPongAt = this.now()
-        this.clock.addSample(msg.c, msg.s, this.now())
+        // Our own send time, not the echoed one: the round trip never depends on the server.
+        this.clock.addSample(sent, msg.s, this.now())
         const burst = this.burst
         if (burst?.unanswered.delete(msg.i) && burst.toSend === 0 && burst.unanswered.size === 0) {
           this.finishBurst(burst)
