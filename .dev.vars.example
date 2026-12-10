@@ -1,0 +1,6 @@
+# Copy to workers/room/.dev.vars for local development. Placeholder values only.
+LIVEKIT_URL=ws://127.0.0.1:7880
+LIVEKIT_API_KEY=devkey
+LIVEKIT_API_SECRET=secret
+CREATE_CODE=
+APP_ORIGINS=http://localhost:5173,http://127.0.0.1:5173

@@ -1,0 +1,47 @@
+import { SyncSession, type PlayerAdapter } from '@watchroom/sync-core'
+import type { RoomClient } from './room-client.js'
+
+export * from './room-client.js'
+export * from './html5-adapter.js'
+
+export interface BindOptions {
+  onBlocked?: () => void
+  onAutoplayBlocked?: () => void
+  /** Media id the local player is showing, reported with status. */
+  mediaId?: () => string | undefined
+}
+
+/** Connect a player adapter to a room: apply every authoritative state, report status. */
+export function bindPlayer(client: RoomClient, adapter: PlayerAdapter, opts: BindOptions = {}) {
+  const session = new SyncSession(adapter, {
+    now: () => client.now(),
+    clock: () => ({
+      offset: client.clock.offset,
+      ready: client.clock.ready,
+      rtt: client.clock.rtt,
+    }),
+    canControl: () => client.canControl,
+    sendControl: (a, p) => client.control(a, p),
+    sendStatus: (s, sync, d, rtt) => client.status(s, sync, d, rtt, opts.mediaId?.()),
+    onBlocked: () => opts.onBlocked?.(),
+    onAutoplayBlocked: () => opts.onAutoplayBlocked?.(),
+    setTimeout: (cb, ms) => setTimeout(cb, ms),
+    clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  })
+  session.apply(client.getSnapshot().playback)
+  const off = client.onState((s) => session.apply(s))
+  return {
+    session,
+    dispose() {
+      off()
+      session.dispose()
+    },
+  }
+}
+
+/** Stable media id for a URL: `url:` plus the first 16 hex chars of its SHA 256. */
+export async function mediaIdForUrl(url: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(url))
+  const hex = [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  return `url:${hex.slice(0, 16)}`
+}

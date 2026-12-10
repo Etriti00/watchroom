@@ -1,0 +1,35 @@
+# Watchroom
+
+Watch together, in sync. Sync mode keeps everyone's own streaming tab (YouTube, Netflix, and more) in step through a browser extension. Broadcast mode plays a pasted link or a shared tab for the whole room. Includes chat, reactions, voice and camera.
+
+## Layout
+
+| Path                 | What                                               |
+| -------------------- | -------------------------------------------------- |
+| `packages/protocol`  | Zod wire protocol shared by every part             |
+| `packages/sync-core` | Pure sync logic: clock, drift, buffering, session  |
+| `packages/client`    | Room client and HTML5 player adapter               |
+| `workers/room`       | Cloudflare Worker plus one Durable Object per room |
+| `apps/web`           | React app (Vite, Tailwind)                         |
+| `apps/extension`     | WXT browser extension (Chrome, Edge, Firefox)      |
+| `docs`               | Design doc and ADRs                                |
+
+## Setup
+
+1. `pnpm install` (Node 22 or newer, pnpm 12).
+2. `cp .dev.vars.example workers/room/.dev.vars`
+3. Voice, camera and tab share need a LiveKit server. Run `livekit-server --dev --bind 127.0.0.1 --node-ip <your LAN IP>`. Chrome skips loopback ICE candidates, so `--node-ip 127.0.0.1` never connects.
+4. `pnpm dev` starts the app on http://localhost:5173 and the API on port 8787.
+
+## Extension (sideload)
+
+`pnpm --filter @watchroom/extension build`, then load `apps/extension/.output/chrome-mv3-sideload` as an unpacked extension (`chrome://extensions`, developer mode). Open a party, then open a supported site and click "Watch with your party".
+
+Store builds need the app's origin: `WXT_APP_ORIGINS=https://your.domain pnpm --filter @watchroom/extension build:store`. Without it the build refuses to run.
+
+## Checks
+
+- `pnpm check`: format, lint, typecheck, unit tests, build
+- `pnpm test:e2e`: API, UI and extension E2E. Playwright starts `wrangler dev` itself; a running server on 8787 is reused without a rebuild.
+
+TypeScript: `tsc` is TypeScript 7 (`@typescript/native`), and `typescript` is aliased to the TS 6 API package because typescript-eslint does not support TS 7 yet.
