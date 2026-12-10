@@ -68,14 +68,20 @@ test.describe('watch party', () => {
         sampleVideo(guest.page, 25, 120),
       ])
       const sync = lineFitSync(a, b)
-      test
-        .info()
-        .annotations.push(
-          { type: 'sync p95 ms', description: sync.p95.toFixed(1) },
-          { type: 'max residual ms', description: sync.maxResidual.toFixed(1) },
-          { type: 'settle wait ms', description: settleMs.toFixed(0) },
-          { type: 'fitted rates', description: sync.rates.map((r) => r.toFixed(4)).join(' / ') },
-        )
+      test.info().annotations.push(
+        { type: 'sync p95 ms', description: sync.p95.toFixed(1) },
+        { type: 'max residual ms', description: sync.maxResidual.toFixed(1) },
+        { type: 'settle wait ms', description: settleMs.toFixed(0) },
+        { type: 'fitted rates', description: sync.rates.map((r) => r.toFixed(4)).join(' / ') },
+        {
+          // Diagnostics for #15: a late callback points at the machine, a rate away from 1 at
+          // the drift controller.
+          type: 'max callback lateness ms / max rate deviation',
+          description: `${Math.max(...[...a, ...b].map((x) => x.late)).toFixed(1)} / ${Math.max(
+            ...[...a, ...b].map((x) => Math.abs(x.rate - 1)),
+          ).toFixed(4)}`,
+        },
+      )
       expect(sync.p95).toBeLessThan(50)
       // Each player runs smoothly: no frame strays from its line by more than the sync budget,
       // which a stutter of a few frames would.

@@ -108,20 +108,25 @@ export async function sampleVideo(page: Page, count: number, gapMs: number) {
   return page.evaluate(
     async ({ count, gapMs }) => {
       const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
-      const out: Array<{ t: number; pos: number; rate: number }> = []
+      // late: how long after the frame was shown its callback ran (diagnostics only).
+      const out: Array<{ t: number; pos: number; rate: number; late: number }> = []
       for (let i = 0; i < count; i++) {
         await new Promise<void>((r) => {
           const rv = v as HTMLVideoElement & {
             requestVideoFrameCallback?: (
-              cb: (now: number, meta: { mediaTime: number }) => void,
+              cb: (now: number, meta: { mediaTime: number; expectedDisplayTime?: number }) => void,
             ) => void
           }
           if (rv.requestVideoFrameCallback) {
             rv.requestVideoFrameCallback((now, meta) => {
+              // Stamp the frame with when it was shown, as the product's adapter does: the callback
+              // can run vsyncs late on a loaded machine, which looked like a playback stutter.
+              const shown = meta.expectedDisplayTime ?? now
               out.push({
-                t: performance.timeOrigin + now,
+                t: performance.timeOrigin + shown,
                 pos: meta.mediaTime * 1000,
                 rate: v.playbackRate,
+                late: now - shown,
               })
               r()
             })
@@ -130,6 +135,7 @@ export async function sampleVideo(page: Page, count: number, gapMs: number) {
               t: performance.timeOrigin + performance.now(),
               pos: v.currentTime * 1000,
               rate: v.playbackRate,
+              late: 0,
             })
             r()
           }
