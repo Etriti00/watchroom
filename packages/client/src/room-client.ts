@@ -55,8 +55,16 @@ export interface RoomClientOptions {
 
 type Listener = () => void
 
+/** A clock burst in flight: pings still to send, and sent pings not yet answered. */
+interface Burst {
+  toSend: number
+  unanswered: Set<number>
+}
+
 const PING_BURST = 8
 const PING_BURST_GAP_MS = 60
+/** A burst normally ends when its last pong arrives; this only covers pongs that never do. */
+const PING_BURST_DEADLINE_MS = 3000
 const PING_STEADY_MS = 10_000
 const PONG_TIMEOUT_MS = 25_000
 
@@ -85,6 +93,7 @@ export class RoomClient {
   private timers = new Set<ReturnType<typeof setTimeout>>()
   private pingSeq = 0
   private pending = new Map<number, number>()
+  private burst: Burst | null = null
   private lastPongAt = 0
   private stopped = false
   private token: string | undefined
@@ -243,6 +252,10 @@ export class RoomClient {
         this.pending.delete(msg.i)
         this.lastPongAt = this.now()
         this.clock.addSample(msg.c, msg.s, this.now())
+        const burst = this.burst
+        if (burst?.unanswered.delete(msg.i) && burst.toSend === 0 && burst.unanswered.size === 0) {
+          this.finishBurst(burst)
+        }
         return
       }
       case 'state':
@@ -278,15 +291,28 @@ export class RoomClient {
     }
   }
 
+  /**
+   * Estimate the clock once every burst ping is answered, not after a fixed delay: a busy page
+   * runs its timers late, and a fixed delay then estimates from one stalled round trip.
+   */
   private pingBurst(): void {
-    for (let k = 0; k < PING_BURST; k++) this.later(() => this.ping(), k * PING_BURST_GAP_MS)
-    this.later(
-      () => {
-        this.clock.update()
-        if (this.snap.phase === 'syncing') this.set({ phase: 'live' })
-      },
-      PING_BURST * PING_BURST_GAP_MS + 150,
-    )
+    const burst = { toSend: PING_BURST, unanswered: new Set<number>() }
+    this.burst = burst
+    for (let k = 0; k < PING_BURST; k++) {
+      this.later(() => {
+        if (this.burst !== burst) return
+        burst.unanswered.add(this.ping())
+        burst.toSend--
+      }, k * PING_BURST_GAP_MS)
+    }
+    this.later(() => this.finishBurst(burst), PING_BURST_DEADLINE_MS)
+  }
+
+  private finishBurst(burst: Burst): void {
+    if (this.burst !== burst) return
+    this.burst = null
+    this.clock.update()
+    if (this.snap.phase === 'syncing') this.set({ phase: 'live' })
   }
 
   private steadyPings(): void {
@@ -301,12 +327,13 @@ export class RoomClient {
     }, PING_STEADY_MS)
   }
 
-  private ping(): void {
+  private ping(): number {
     const i = ++this.pingSeq
     const c = this.now()
     this.pending.set(i, c)
     if (this.pending.size > 32) this.pending.delete(this.pending.keys().next().value as number)
     this.send({ t: 'ping', i, c })
+    return i
   }
 
   send(msg: ClientMessageInput): void {
@@ -408,6 +435,7 @@ export class RoomClient {
     this.timers.forEach((h) => clearTimeout(h))
     this.timers.clear()
     this.pending.clear()
+    this.burst = null
   }
 }
 

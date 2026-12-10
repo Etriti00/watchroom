@@ -126,6 +126,35 @@ describe('ClockEstimator', () => {
     expect(Math.abs(c.offset - trueOffset)).toBeLessThan(2)
     expect(c.rtt).toBe(2 * oneWay)
   })
+  it('replaces an offset from a stalled round trip at once when a much faster one disagrees', () => {
+    // Regression: a busy page answered the first burst ping after 731 ms, the offset was set
+    // 365 ms wrong from that one sample, and fixing it needed two steady updates (about 22 s).
+    const trueOffset = 5000
+    const c = new ClockEstimator()
+    c.addSample(0, 10 + trueOffset, 731)
+    c.update()
+    expect(Math.abs(c.offset - trueOffset)).toBeGreaterThan(300)
+    let t = 800
+    for (let i = 0; i < 7; i++) {
+      c.addSample(t, t + 13 + trueOffset, t + 26)
+      t += 60
+    }
+    c.update()
+    expect(Math.abs(c.offset - trueOffset)).toBeLessThan(2)
+  })
+  it('still asks for confirmation before a large step from a similar round trip', () => {
+    const c = new ClockEstimator()
+    for (let i = 0; i < 4; i++) c.addSample(i * 60, i * 60 + 20 + 5000, i * 60 + 40)
+    c.update()
+    expect(c.offset).toBe(5000)
+    // The window keeps its fastest samples, so start over with the same round trip and a new offset.
+    for (let i = 0; i < 16; i++)
+      c.addSample(1000 + i * 60, 1000 + i * 60 + 20 + 5100, 1000 + i * 60 + 40)
+    c.update()
+    expect(c.offset).toBe(5000)
+    c.update()
+    expect(c.offset).toBe(5100)
+  })
   it('reports the 95th percentile round trip, not the minimum', () => {
     const c = new ClockEstimator()
     const rtts = [40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 40, 180]
