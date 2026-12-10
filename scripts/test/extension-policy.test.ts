@@ -1,0 +1,144 @@
+import { describe, expect, it } from 'vitest'
+import {
+  checkBudgets,
+  checkManifest,
+  scanBundle,
+  type Manifest,
+  type ManifestContext,
+} from '../lib/extension-policy.ts'
+
+const ctx: ManifestContext = {
+  siteMatches: ['https://www.netflix.com/*', 'https://www.youtube.com/*'],
+  appOrigins: ['https://watchroom.example'],
+  packageVersion: '0.1.0',
+  mainWorldScript: 'content-scripts/netflix-main.js',
+  allFramesScripts: [],
+}
+
+function good(): Manifest {
+  return {
+    version: '0.1.0',
+    minimum_chrome_version: '116',
+    permissions: ['storage'],
+    content_scripts: [
+      { matches: ['https://watchroom.example/*'], js: ['content-scripts/bridge.js'] },
+      {
+        matches: ['https://www.netflix.com/*'],
+        js: ['content-scripts/netflix-main.js'],
+        world: 'MAIN',
+      },
+      {
+        matches: ['https://www.netflix.com/*', 'https://www.youtube.com/*'],
+        js: ['content-scripts/player.js'],
+      },
+    ],
+  }
+}
+
+const player = (m: Manifest) => m.content_scripts![2]!
+
+describe('checkManifest', () => {
+  it('accepts the current shape', () => {
+    expect(checkManifest(good(), ctx)).toEqual([])
+  })
+
+  it.each<[string, (m: Manifest) => void, RegExp]>([
+    ['cookies permission', (m) => m.permissions!.push('cookies'), /permissions must be exactly/],
+    ['host permissions', (m) => (m.host_permissions = ['<all_urls>']), /host_permissions/],
+    ['optional host permissions', (m) => (m.optional_host_permissions = []), /optional_host/],
+    ['optional permissions', (m) => (m.optional_permissions = ['tabs']), /optional_permissions/],
+    ['externally connectable', (m) => (m.externally_connectable = {}), /externally_connectable/],
+    ['update url', (m) => (m.update_url = 'https://x.test/u.xml'), /update_url/],
+    ['key', (m) => (m.key = 'abc'), /key is not allowed/],
+    ['weakened CSP', (m) => (m.content_security_policy = {}), /content_security_policy/],
+    ['all urls match', (m) => player(m).matches!.push('<all_urls>'), /must be https/],
+    ['any host match', (m) => player(m).matches!.push('*://*/*'), /must be https/],
+    ['http match', (m) => player(m).matches!.push('http://www.netflix.com/*'), /must be https/],
+    [
+      'localhost match',
+      (m) => player(m).matches!.push('https://localhost/*'),
+      /not a supported site/,
+    ],
+    ['unknown host', (m) => player(m).matches!.push('https://evil.test/*'), /not a supported site/],
+    ['MAIN world on another script', (m) => (player(m).world = 'MAIN'), /MAIN world/],
+    [
+      'MAIN world on the app origin',
+      (m) => m.content_scripts![1]!.matches!.push('https://watchroom.example/*'),
+      /MAIN world on the app origin/,
+    ],
+    ['all frames', (m) => (m.content_scripts![0]!.all_frames = true), /all_frames/],
+    ['about blank', (m) => (player(m).match_about_blank = true), /match_about_blank/],
+    [
+      'web accessible resource',
+      (m) => (m.web_accessible_resources = [{ matches: ['https://evil.test/*'] }]),
+      /web_accessible_resources\[0\] must match only/,
+    ],
+    [
+      'web accessible resource without dynamic url',
+      (m) => (m.web_accessible_resources = [{ matches: ['https://www.netflix.com/*'] }]),
+      /use_dynamic_url/,
+    ],
+    ['old chrome', (m) => (m.minimum_chrome_version = '115'), /minimum_chrome_version/],
+    ['missing chrome', (m) => delete m.minimum_chrome_version, /minimum_chrome_version/],
+    ['version drift', (m) => (m.version = '0.2.0'), /does not equal package.json/],
+  ])('rejects %s', (_name, mutate, reason) => {
+    const m = good()
+    mutate(m)
+    const errors = checkManifest(m, ctx)
+    expect(errors.length).toBeGreaterThan(0)
+    expect(errors.join('\n')).toMatch(reason)
+  })
+
+  it('accepts a web accessible resource limited to site hosts with a dynamic url', () => {
+    const m = good()
+    m.web_accessible_resources = [{ matches: ['https://www.youtube.com/*'], use_dynamic_url: true }]
+    expect(checkManifest(m, ctx)).toEqual([])
+  })
+})
+
+describe('scanBundle', () => {
+  const probe = 'try{return Function(``),!0}catch{return!1}'
+  const allow = [{ rule: 'function-constructor', file: 'a.js', text: probe, reason: 'test' }]
+
+  it.each([
+    ['localhost', 'fetch("http://localhost:8787")'],
+    ['localhost', 'ws://127.0.0.1:7880'],
+    ['remote-import', 'import("https://cdn.test/x.js")'],
+    ['remote-importScripts', "importScripts('http://cdn.test/x.js')"],
+    ['remote-script-src', '<script src="https://cdn.test/x.js">'],
+    ['eval', 'x=eval(code)'],
+    ['function-constructor', 'new Function("a", body)'],
+    ['function-constructor', 'f=Function(body)'],
+  ])('flags %s', (rule, source) => {
+    expect(scanBundle('b.js', source, allow).map((f) => f.rule)).toContain(rule)
+  })
+
+  it('does not flag lookalike identifiers', () => {
+    expect(scanBundle('b.js', 'isFunction(x);obj.eval(y);retrieval(z)', [])).toEqual([])
+  })
+
+  it('accepts an allowlisted occurrence only in its own file', () => {
+    expect(scanBundle('a.js', `x;${probe};y`, allow)).toEqual([])
+    expect(scanBundle('b.js', `x;${probe};y`, allow)).toHaveLength(1)
+  })
+
+  it('still flags a second occurrence outside the allowlisted text', () => {
+    expect(scanBundle('a.js', `${probe};Function(evil)`, allow)).toHaveLength(1)
+  })
+})
+
+describe('checkBudgets', () => {
+  const budgets = { 'player.js': { gzipKB: 40 } }
+
+  it('passes exactly at the budget and fails one byte over', () => {
+    expect(checkBudgets({ 'player.js': 40 * 1024 }, budgets).errors).toEqual([])
+    expect(checkBudgets({ 'player.js': 40 * 1024 + 1 }, budgets).errors[0]).toMatch(/over its/)
+  })
+
+  it('requires a budget for every file and a file for every budget', () => {
+    expect(checkBudgets({ 'new.js': 10 }, budgets).errors).toEqual([
+      'new.js has no budget',
+      'budget for player.js matches no built file',
+    ])
+  })
+})

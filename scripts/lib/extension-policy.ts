@@ -1,0 +1,190 @@
+/**
+ * Release policy for the extension manifest, built bundles and size budgets (hardening 17b).
+ * Pure functions: the caller reads files; these only decide. Every violation names its rule.
+ */
+
+export interface ContentScript {
+  matches?: string[]
+  js?: string[]
+  world?: string
+  all_frames?: boolean
+  match_about_blank?: boolean
+}
+
+export interface Manifest {
+  version?: string
+  minimum_chrome_version?: string
+  permissions?: string[]
+  host_permissions?: unknown
+  optional_host_permissions?: unknown
+  optional_permissions?: unknown
+  externally_connectable?: unknown
+  update_url?: unknown
+  key?: unknown
+  content_security_policy?: unknown
+  web_accessible_resources?: Array<{ matches?: string[]; use_dynamic_url?: boolean }>
+  content_scripts?: ContentScript[]
+}
+
+export interface ManifestContext {
+  /** `SITE_MATCHES` from apps/extension/src/sites.ts, the single source of supported hosts. */
+  siteMatches: string[]
+  /** App origins the build trusts, as exact origins (https://host). */
+  appOrigins: string[]
+  /** apps/extension/package.json version. */
+  packageVersion: string
+  /** The only script allowed to run in the page's MAIN world (Netflix's player API). */
+  mainWorldScript: string
+  /** Scripts allowed to use all_frames or match_about_blank. Empty today. */
+  allFramesScripts: string[]
+}
+
+export const MIN_CHROME_VERSION = 116
+
+export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
+  const errors: string[] = []
+  const perms = m.permissions ?? []
+  if (perms.length !== 1 || perms[0] !== 'storage')
+    errors.push(`permissions must be exactly ["storage"], got ${JSON.stringify(perms)}`)
+  for (const key of [
+    'host_permissions',
+    'optional_host_permissions',
+    'optional_permissions',
+    'externally_connectable',
+    'update_url',
+    'key',
+    'content_security_policy',
+  ] as const) {
+    if (m[key] !== undefined) errors.push(`${key} is not allowed`)
+  }
+
+  const appMatches = ctx.appOrigins.map((o) => `${o}/*`)
+  const allowedMatches = new Set([...ctx.siteMatches, ...appMatches])
+  const siteMatches = new Set(ctx.siteMatches)
+
+  for (const [i, r] of (m.web_accessible_resources ?? []).entries()) {
+    const matches = r.matches ?? []
+    if (!matches.length || matches.some((x) => !siteMatches.has(x)))
+      errors.push(`web_accessible_resources[${i}] must match only supported site hosts`)
+    if (r.use_dynamic_url !== true)
+      errors.push(`web_accessible_resources[${i}] must set use_dynamic_url`)
+  }
+
+  for (const cs of m.content_scripts ?? []) {
+    const name = (cs.js ?? []).join(',') || '(no js)'
+    const matches = cs.matches ?? []
+    if (!matches.length) errors.push(`content script ${name} has no matches`)
+    for (const match of matches) {
+      if (!match.startsWith('https://'))
+        errors.push(`content script ${name} match ${match} must be https`)
+      else if (!allowedMatches.has(match))
+        errors.push(`content script ${name} match ${match} is not a supported site or app origin`)
+    }
+    if (cs.world === 'MAIN') {
+      const only = (cs.js ?? []).length === 1 && cs.js?.[0] === ctx.mainWorldScript
+      if (!only) errors.push(`content script ${name} may not run in the MAIN world`)
+      if (matches.some((x) => appMatches.includes(x)))
+        errors.push(`content script ${name} runs in the MAIN world on the app origin`)
+    }
+    const framesAllowed = (cs.js ?? []).every((f) => ctx.allFramesScripts.includes(f))
+    if (cs.all_frames && !framesAllowed)
+      errors.push(`content script ${name} may not use all_frames`)
+    if (cs.match_about_blank && !framesAllowed)
+      errors.push(`content script ${name} may not use match_about_blank`)
+  }
+
+  const chrome = Number(m.minimum_chrome_version)
+  if (!Number.isInteger(chrome) || chrome < MIN_CHROME_VERSION)
+    errors.push(`minimum_chrome_version must be at least ${MIN_CHROME_VERSION}`)
+  if (m.version !== ctx.packageVersion)
+    errors.push(`version ${m.version} does not equal package.json ${ctx.packageVersion}`)
+  return errors
+}
+
+/** A pattern the bundle scan flags, with a short reason. */
+export interface ScanRule {
+  id: string
+  pattern: RegExp
+}
+
+/** An accepted occurrence: exact text in one file, with the library and the reason. */
+export interface ScanAllow {
+  rule: string
+  file: string
+  text: string
+  reason: string
+}
+
+export const SCAN_RULES: ScanRule[] = [
+  { id: 'localhost', pattern: /localhost|127\.0\.0\.1/g },
+  { id: 'remote-import', pattern: /import\(\s*["'`]https?:/g },
+  { id: 'remote-importScripts', pattern: /importScripts\(\s*["'`]https?:/g },
+  { id: 'remote-script-src', pattern: /<script[^>]+src\s*=\s*["'`]?https?:/gi },
+  { id: 'eval', pattern: /(?<![\w$.])eval\s*\(/g },
+  // Matches `new Function(` and the bare `Function(` call minifiers emit.
+  { id: 'function-constructor', pattern: /(?<![\w$.])(?:new\s+)?Function\s*\(/g },
+]
+
+export interface ScanFinding {
+  rule: string
+  file: string
+  snippet: string
+}
+
+/**
+ * Finds rule matches in one file. A match is accepted only if an allowlist entry for the same
+ * rule and the same file contains it within its exact text.
+ */
+export function scanBundle(file: string, source: string, allow: ScanAllow[]): ScanFinding[] {
+  const findings: ScanFinding[] = []
+  for (const rule of SCAN_RULES) {
+    for (const match of source.matchAll(rule.pattern)) {
+      const at = match.index
+      const accepted = allow.some((a) => {
+        if (a.rule !== rule.id || a.file !== file) return false
+        // The allowed text must surround this exact match.
+        for (
+          let start = source.indexOf(a.text);
+          start >= 0;
+          start = source.indexOf(a.text, start + 1)
+        )
+          if (start <= at && at + match[0].length <= start + a.text.length) return true
+        return false
+      })
+      if (!accepted)
+        findings.push({ rule: rule.id, file, snippet: source.slice(Math.max(0, at - 40), at + 40) })
+    }
+  }
+  return findings
+}
+
+export interface BudgetRow {
+  file: string
+  gzipBytes: number
+  budgetBytes: number | null
+  ok: boolean
+}
+
+/**
+ * Compares gzip sizes to budgets in KB (1 KB = 1024 bytes). Exactly at the budget passes. Every
+ * built file needs a budget and every budget needs a built file, so nothing grows unwatched.
+ */
+export function checkBudgets(
+  sizes: Record<string, number>,
+  budgets: Record<string, { gzipKB: number }>,
+): { rows: BudgetRow[]; errors: string[] } {
+  const rows: BudgetRow[] = []
+  const errors: string[] = []
+  for (const [file, gzipBytes] of Object.entries(sizes).sort()) {
+    const budget = budgets[file]
+    const budgetBytes = budget ? Math.round(budget.gzipKB * 1024) : null
+    const ok = budgetBytes !== null && gzipBytes <= budgetBytes
+    rows.push({ file, gzipBytes, budgetBytes, ok })
+    if (budgetBytes === null) errors.push(`${file} has no budget`)
+    else if (!ok)
+      errors.push(`${file} is ${gzipBytes} bytes gzip, over its ${budgetBytes} byte budget`)
+  }
+  for (const file of Object.keys(budgets))
+    if (!(file in sizes)) errors.push(`budget for ${file} matches no built file`)
+  return { rows, errors }
+}
