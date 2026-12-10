@@ -1,0 +1,6 @@
+{
+  "background.js": { "gzipKB": 31 },
+  "content-scripts/bridge.js": { "gzipKB": 1.6 },
+  "content-scripts/netflix-main.js": { "gzipKB": 0.7 },
+  "content-scripts/player.js": { "gzipKB": 40 }
+}
