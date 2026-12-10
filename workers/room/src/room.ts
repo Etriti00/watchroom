@@ -251,7 +251,7 @@ export class Room extends DurableObject<Env> {
     }
     if (msg.t === 'hello') return this.onHello(ws, a, msg)
     if (a.memberId === null) {
-      this.closeWs(ws, CLOSE.badHello, 'hello required')
+      this.helloFail(ws, a, CLOSE.badHello, 'hello required', 'hello_required')
       return
     }
     switch (msg.t) {
@@ -289,25 +289,24 @@ export class Room extends DurableObject<Env> {
   }
 
   override async webSocketClose(ws: WebSocket, code: number): Promise<void> {
-    const a = this.att(ws)
-    if (a)
-      this.log.info('ws.close', { connId: a.connId, code, durationMs: Date.now() - a.openedAt })
     // Answer the client's close frame, or its socket waits in CLOSING and never reconnects.
     try {
       ws.close(1000, 'closed')
     } catch {
       // Already closed by the runtime: nothing left to answer.
     }
-    await this.onDisconnect(ws)
+    await this.onDisconnect(ws, code)
   }
 
+  /** The runtime calls this instead of webSocketClose when a socket fails; 1006 marks it abnormal. */
   override async webSocketError(ws: WebSocket): Promise<void> {
-    await this.onDisconnect(ws)
+    await this.onDisconnect(ws, 1006)
   }
 
-  private async onDisconnect(ws: WebSocket): Promise<void> {
+  private async onDisconnect(ws: WebSocket, code: number): Promise<void> {
     const a = this.att(ws)
     if (!a) return
+    this.log.info('ws.close', { connId: a.connId, code, durationMs: Date.now() - a.openedAt })
     // Per connection rate state goes with the connection, including sockets that never said hello.
     this.buckets.delete(a.connId)
     this.violations.delete(a.connId)
@@ -703,7 +702,7 @@ export class Room extends DurableObject<Env> {
       const a = this.att(s)
       if (a && a.memberId === null && now - a.openedAt >= HELLO_TIMEOUT_MS) {
         this.send(s, { t: 'error', code: 'bad_message', msg: 'Hello timeout.', ref: 'hello' })
-        this.closeWs(s, CLOSE.helloTimeout, 'hello timeout')
+        this.helloFail(s, a, CLOSE.helloTimeout, 'hello timeout', 'hello_timeout')
       }
     }
     if (meta.claimDeadline && now >= meta.claimDeadline && meta.hostMemberId === null) {

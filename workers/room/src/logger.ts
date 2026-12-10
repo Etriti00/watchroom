@@ -20,7 +20,8 @@ export type Reason =
   | 'banned'
   | 'locked'
   | 'full'
-  | 'membership_expired'
+  | 'hello_required'
+  | 'hello_timeout'
   // host.changed, wait.end
   | 'transfer'
   | 'left'

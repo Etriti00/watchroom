@@ -73,33 +73,56 @@ app.get('/health/live', (c) => c.json({ status: 'ok' }))
 // Readiness is cached per isolate so a loop against it cannot multiply Durable Object requests.
 const READY_CACHE_MS = 10_000
 const READY_WARN_MS = 60_000
+const READY_RPC_TIMEOUT_MS = 2_000
 let readyCache: { at: number; ok: boolean } | null = null
+/** One check at a time per isolate: concurrent requests share it instead of each calling the DO. */
+let readyCheck: Promise<boolean> | null = null
 let lastReadyWarn = 0
 
-app.get('/health/ready', async (c) => {
-  const ip = c.req.header('cf-connecting-ip') ?? 'local'
-  if (ipAllowed(ip, 'info', 60, 20, rateScale(c.env)))
-    return problem(429, 'Too many requests', c.get('requestId'))
-  const now = Date.now()
-  if (!readyCache || now - readyCache.at >= READY_CACHE_MS) {
-    const problems = readinessProblems(c.env)
-    let ok = problems.length === 0
-    if (ok) {
-      try {
-        // A trivial RPC on a fixed object proves the Durable Object namespace answers.
-        await c.env.ROOM.get(c.env.ROOM.idFromName('health')).info()
-      } catch (err) {
-        log.error('worker.route', err, { requestId: c.get('requestId') })
-        ok = false
-      }
-    }
-    if (problems.length && now - lastReadyWarn >= READY_WARN_MS) {
+async function checkReady(env: WorkerEnv, requestId: string): Promise<boolean> {
+  const problems = readinessProblems(env)
+  if (problems.length) {
+    const now = Date.now()
+    if (now - lastReadyWarn >= READY_WARN_MS) {
       lastReadyWarn = now
       log.warn('ready.unavailable', { reason: 'config', settings: problems })
     }
-    readyCache = { at: now, ok }
+    return false
   }
-  return readyCache.ok ? c.json({ status: 'ok' }) : c.json({ status: 'unavailable' }, 503)
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    // A trivial RPC on a fixed object proves the Durable Object namespace answers in time.
+    const rpc = env.ROOM.get(env.ROOM.idFromName('health')).info()
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('readiness RPC timed out')), READY_RPC_TIMEOUT_MS)
+    })
+    await Promise.race([rpc, timeout])
+    return true
+  } catch (err) {
+    log.error('worker.route', err, { requestId })
+    return false
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+  }
+}
+
+app.get('/health/ready', async (c) => {
+  const ip = c.req.header('cf-connecting-ip') ?? 'local'
+  const limited = ipAllowed(ip, 'info', 60, 20, rateScale(c.env))
+  if (limited) {
+    const res = problem(429, 'Too many requests', c.get('requestId'))
+    res.headers.set('Retry-After', String(Math.ceil(limited.retryAfterMs() / 1000)))
+    return res
+  }
+  if (!readyCache || Date.now() - readyCache.at >= READY_CACHE_MS) {
+    readyCheck ??= checkReady(c.env, c.get('requestId')).then((ok) => {
+      readyCache = { at: Date.now(), ok }
+      readyCheck = null
+      return ok
+    })
+    await readyCheck
+  }
+  return readyCache?.ok ? c.json({ status: 'ok' }) : c.json({ status: 'unavailable' }, 503)
 })
 
 app.post('/v1/rooms', async (c) => {
