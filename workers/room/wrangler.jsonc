@@ -10,6 +10,8 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/v1/*", "/health/*"],
   },
+  // Metrics (hardening 6.3, ADR 0014). Absent locally is fine: emission is then a no op.
+  "analytics_engine_datasets": [{ "binding": "METRICS", "dataset": "watchroom_metrics" }],
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   // Invocation logs record request URLs, which carry room ids, so only our own lines are kept.

@@ -9,7 +9,13 @@ export type Level = 'info' | 'warn' | 'error'
 
 /** Fixed codes naming the handler that failed. */
 export type Where =
-  'worker.route' | 'do.message' | 'do.alarm' | 'lk.remove' | 'lk.close' | 'lk.update'
+  | 'worker.route'
+  | 'do.message'
+  | 'do.alarm'
+  | 'lk.remove'
+  | 'lk.close'
+  | 'lk.update'
+  | 'metrics.write'
 
 export type Reason =
   // hello.fail

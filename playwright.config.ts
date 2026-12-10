@@ -48,7 +48,7 @@ export default defineConfig({
   ],
   webServer: {
     // Serves the built web app and the API from one origin, exactly like production.
-    command: `pnpm --filter @watchroom/web build && pnpm --filter @watchroom/extension build:e2e && node scripts/serve-test-worker.mjs --port ${PORT} --ip 127.0.0.1 --var ENVIRONMENT:local --var LOG_SALT:${LOG_SALT} --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var UNCLAIMED_TTL_MS:20000 --var IDLE_EXPIRY_MS:15000 --var WAIT_TIMEOUT_MS:4000 --var MAX_MEMBERS_EVER:40 --var APP_ORIGINS:http://localhost:5173`,
+    command: `pnpm --filter @watchroom/web build && pnpm --filter @watchroom/extension build:e2e && node scripts/serve-test-worker.mjs --port ${PORT} --ip 127.0.0.1 --var ENVIRONMENT:local --var METRICS_ECHO:1 --var LOG_SALT:${LOG_SALT} --var HOST_GRACE_MS:2000 --var RATE_LIMIT_SCALE:100 --var UNCLAIMED_TTL_MS:20000 --var IDLE_EXPIRY_MS:15000 --var WAIT_TIMEOUT_MS:4000 --var MAX_MEMBERS_EVER:40 --var APP_ORIGINS:http://localhost:5173`,
     url: `http://127.0.0.1:${PORT}/health/live`,
     reuseExistingServer: false,
     // The E2E extension build trusts the test server.
