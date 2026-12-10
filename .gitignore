@@ -4,6 +4,7 @@ dist
 .output
 .wxt
 test-results
+test-logs
 playwright-report
 .dev.vars
 .env

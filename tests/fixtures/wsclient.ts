@@ -20,10 +20,10 @@ export class TestClient {
   closed: { code: number } | null = null
   private waiters: Array<() => void> = []
 
-  constructor(roomId: string, origin = ORIGIN) {
+  constructor(roomId: string, origin = ORIGIN, headers: Record<string, string> = {}) {
     const url = `${API.replace('http', 'ws')}/v1/rooms/${roomId}/ws`
     // Node's WebSocket (undici) accepts headers as a non standard option.
-    this.ws = new WebSocket(url, { headers: { origin } } as unknown as string[])
+    this.ws = new WebSocket(url, { headers: { ...headers, origin } } as unknown as string[])
     this.ws.addEventListener('message', (e) => {
       this.inbox.push(JSON.parse(String(e.data)) as ServerMessage)
       this.waiters.forEach((w) => w())
