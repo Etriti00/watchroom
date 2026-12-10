@@ -173,6 +173,12 @@ describe('DriftController', () => {
     expect(new DriftController('continuous').step(1035, 1000, 0)).toEqual({ kind: 'none' })
     expect(new DriftController('continuous').step(965, 1000, 0)).toEqual({ kind: 'none' })
   })
+  it('starts correcting at 40 ms of drift', () => {
+    const ahead = new DriftController('continuous').step(1040, 1000, 0)
+    const behind = new DriftController('continuous').step(960, 1000, 0)
+    expect(ahead.kind === 'rate' && ahead.rate < 1).toBe(true)
+    expect(behind.kind === 'rate' && behind.rate > 1).toBe(true)
+  })
   it('slows down when ahead and speeds up when behind', () => {
     const ahead = new DriftController('continuous').step(1200, 1000, 0)
     const behind = new DriftController('continuous').step(800, 1000, 0)
