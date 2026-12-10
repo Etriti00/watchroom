@@ -17,7 +17,7 @@ Watch together, in sync. Sync mode keeps everyone's own streaming tab (YouTube, 
 ## Setup
 
 1. `pnpm install` (Node 22 or newer, pnpm 12).
-2. `cp .dev.vars.example workers/room/.dev.vars`
+2. `cp .dev.vars.example workers/room/.dev.vars`. It sets `ENVIRONMENT=local`; without it the Worker behaves as production and refuses to create rooms (503) until `CREATE_CODE` and `LOG_SALT` are set. An older copy of this file needs the new `ENVIRONMENT` and `LOG_SALT` lines.
 3. Voice, camera and tab share need a LiveKit server. Run `livekit-server --dev --bind 127.0.0.1 --node-ip <your LAN IP>`. Chrome skips loopback ICE candidates, so `--node-ip 127.0.0.1` never connects.
 4. `pnpm dev` starts the app on http://localhost:5173 and the API on port 8787.
 

@@ -24,23 +24,6 @@ export function safeEqual(a: string, b: string): boolean {
   return r === 0
 }
 
-/** Structured log line. Never pass tokens, chat text, names or URLs. */
-export function log(
-  level: 'info' | 'warn' | 'error',
-  event: string,
-  fields: Record<string, unknown> = {},
-) {
-  const line = JSON.stringify({
-    ts: new Date().toISOString(),
-    level,
-    service: 'room',
-    event,
-    ...fields,
-  })
-  if (level === 'error') console.error(line)
-  else console.log(line)
-}
-
 /** Simple token bucket. */
 export class Bucket {
   private tokens: number

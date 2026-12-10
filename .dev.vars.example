@@ -1,4 +1,8 @@
 # Copy to workers/room/.dev.vars for local development. Placeholder values only.
+# Local only: enables test overrides and an open creation gate. Never set this in wrangler.jsonc.
+ENVIRONMENT=local
+# HMAC key for roomHash in logs (32 or more characters; a real deploy uses a random secret).
+LOG_SALT=local-placeholder-salt-0123456789abcdef
 LIVEKIT_URL=ws://127.0.0.1:7880
 LIVEKIT_API_KEY=devkey
 LIVEKIT_API_SECRET=secret

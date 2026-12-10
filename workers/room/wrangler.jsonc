@@ -12,7 +12,8 @@
   },
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
-  "observability": { "enabled": true },
+  // Invocation logs record request URLs, which carry room ids, so only our own lines are kept.
+  "observability": { "logs": { "enabled": true, "invocation_logs": false } },
   // Extra trusted app origins (the Worker's own origin is always trusted). Local dev origins
   // live in .dev.vars so they never reach a deployed Worker.
   "vars": { "APP_ORIGINS": "" },
