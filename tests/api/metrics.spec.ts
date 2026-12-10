@@ -35,6 +35,7 @@ test('a scripted session emits the documented metrics', async () => {
   await guest.next('state', (s) => s.cause === 'load')
   host.send({ t: 'ctl', id: 'p', a: 'play', br: 1 })
   await guest.next('state', (s) => s.state.playing)
+  await host.next('state', (s) => s.ack === 'p')
 
   // The guest reports in sync, then stalls long enough to pause the room, then recovers.
   guest.send({ t: 'status', s: 'ready', sync: 'in_sync', d: 5, rtt: 20 })
@@ -46,7 +47,7 @@ test('a scripted session emits the documented metrics', async () => {
   guest.send({ t: 'status', s: 'buffering', sync: 'behind', d: 800 })
   await host.next('state', (s) => s.cause === 'auto_wait', 8000)
   host.send({ t: 'ctl', id: 'p2', a: 'play', br: 2 })
-  await host.next('state', (s) => s.state.playing && s.cause === 'user', 5000)
+  await host.next('state', (s) => s.ack === 'p2' && s.state.playing, 5000)
   guest.send({ t: 'status', s: 'ready', sync: 'in_sync', d: 10 })
 
   // A chat flood trips the per connection limit.
@@ -57,7 +58,10 @@ test('a scripted session emits the documented metrics', async () => {
   host.close()
   await host.waitClose()
 
-  // A lookup of a party that does not exist.
+  // A lookup of a party that does not exist. Its point has no room index, so count from here.
+  const infoMisses = () =>
+    metricLines().filter((m) => m.blobs[0] === 'room_info_miss' && m.blobs[1] === 'info').length
+  const missesBefore = infoMisses()
   const missing = await fetch(
     `${API}/v1/rooms/${randomBytes(16).toString('base64url').slice(0, 22)}`,
   )
@@ -84,9 +88,7 @@ test('a scripted session emits the documented metrics', async () => {
   await expectPoint('join_to_in_sync', (m) => m.blobs[1] === 'web' && m.doubles[0] >= 0)
   await expectPoint('ws_close', (m) => /^\d{4}$/.test(m.blobs[1]) && m.blobs[2] === 'web')
 
-  await expect
-    .poll(() => metricLines().some((m) => m.blobs[0] === 'room_info_miss' && m.blobs[1] === 'info'))
-    .toBe(true)
+  await expect.poll(infoMisses).toBeGreaterThan(missesBefore)
 
   // HTTP points carry only route templates and status classes.
   const http = metricLines().filter((m) => m.blobs[0] === 'http')
