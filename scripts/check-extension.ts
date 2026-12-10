@@ -29,12 +29,14 @@ const SCAN_ALLOW: ScanAllow[] = [
   })),
 ]
 
-function jsFiles(dir: string): string[] {
+function filesWithExtension(dir: string, extensions: string[]): string[] {
   return readdirSync(dir, { recursive: true, encoding: 'utf8' })
-    .filter((f) => f.endsWith('.js'))
+    .filter((f) => extensions.some((e) => f.endsWith(e)))
     .map((f) => f.split(sep).join('/'))
     .sort()
 }
+
+const jsFiles = (dir: string) => filesWithExtension(dir, ['.js'])
 
 function gzipSize(path: string): number {
   return gzipSync(readFileSync(path), { level: 9 }).length
@@ -74,7 +76,8 @@ function checkExtension(dir: string): string[] {
     }).map((e) => `manifest: ${e}`),
   )
   const files = jsFiles(dir)
-  for (const f of files)
+  // Pages are scanned too, so a future popup with a remote script tag is caught.
+  for (const f of filesWithExtension(dir, ['.js', '.html']))
     for (const hit of scanBundle(f, readFileSync(join(dir, f), 'utf8'), SCAN_ALLOW))
       errors.push(`scan: ${hit.rule} in ${hit.file}: ...${hit.snippet}...`)
   const sizes = Object.fromEntries(files.map((f) => [f, gzipSize(join(dir, f))]))
@@ -89,22 +92,32 @@ function checkExtension(dir: string): string[] {
 /** Web budgets: the JS index.html loads up front, and everything loaded later. */
 function checkWeb(dir: string): string[] {
   const html = readFileSync(join(dir, 'index.html'), 'utf8')
-  const initial = new Set(
-    [...html.matchAll(/<(?:script|link)[^>]+(?:src|href)="\/?([^"]+\.js)"/g)].map((m) => m[1]!),
-  )
+  const files = new Set(jsFiles(dir))
+  const errors: string[] = []
+  const initial = new Set<string>()
+  for (const m of html.matchAll(/<(?:script|link)[^>]+(?:src|href)="([^"]+\.js)"/g)) {
+    const path = m[1]!.replace(/^\.?\//, '')
+    // A reference that matches no built file (a CDN URL, a wrong path) must not shrink the total.
+    if (files.has(path)) initial.add(path)
+    else errors.push(`web: index.html loads ${m[1]}, which is not a file in the build`)
+  }
+  if (!initial.size)
+    errors.push('web: index.html loads no JS; the initial bundle cannot be measured')
+  if (errors.length) return errors
   let initialBytes = 0
   let lazyBytes = 0
-  for (const f of jsFiles(dir)) {
+  for (const f of files) {
     const size = gzipSize(join(dir, f))
     if (initial.has(f)) initialBytes += size
     else lazyBytes += size
   }
-  if (!initial.size)
-    return ['web: index.html references no JS; the initial bundle cannot be measured']
   const budgets = readJson<Record<string, { gzipKB: number }>>(join(root, 'apps/web/budgets.json'))
-  const { rows, errors } = checkBudgets({ initial: initialBytes, lazy: lazyBytes }, budgets)
+  const { rows, errors: budgetErrors } = checkBudgets(
+    { initial: initialBytes, lazy: lazyBytes },
+    budgets,
+  )
   printTable(rows)
-  return errors
+  return budgetErrors
 }
 
 const [mode, dirArg] = process.argv.slice(2)

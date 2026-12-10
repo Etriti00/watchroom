@@ -58,6 +58,10 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
     if (m[key] !== undefined) errors.push(`${key} is not allowed`)
   }
 
+  for (const origin of ctx.appOrigins) {
+    const problem = appOriginProblem(origin)
+    if (problem) errors.push(`app origin ${origin} ${problem}`)
+  }
   const appMatches = ctx.appOrigins.map((o) => `${o}/*`)
   const allowedMatches = new Set([...ctx.siteMatches, ...appMatches])
   const siteMatches = new Set(ctx.siteMatches)
@@ -86,7 +90,9 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
       if (matches.some((x) => appMatches.includes(x)))
         errors.push(`content script ${name} runs in the MAIN world on the app origin`)
     }
-    const framesAllowed = (cs.js ?? []).every((f) => ctx.allFramesScripts.includes(f))
+    // An entry without scripts (CSS only) is never on the list, so it cannot use these flags.
+    const js = cs.js ?? []
+    const framesAllowed = js.length > 0 && js.every((f) => ctx.allFramesScripts.includes(f))
     if (cs.all_frames && !framesAllowed)
       errors.push(`content script ${name} may not use all_frames`)
     if (cs.match_about_blank && !framesAllowed)
@@ -99,6 +105,23 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   if (m.version !== ctx.packageVersion)
     errors.push(`version ${m.version} does not equal package.json ${ctx.packageVersion}`)
   return errors
+}
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0'])
+
+/** A store build may only trust exact https origins on public hosts. */
+export function appOriginProblem(origin: string): string | null {
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return 'is not a URL'
+  }
+  if (url.origin !== origin) return 'must be an exact origin (no path, slash or whitespace)'
+  if (url.protocol !== 'https:') return 'must be https'
+  if (LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost'))
+    return 'must not be a loopback host'
+  return null
 }
 
 /** A pattern the bundle scan flags, with a short reason. */
@@ -115,14 +138,24 @@ export interface ScanAllow {
   reason: string
 }
 
+/**
+ * Text patterns for code loading and code generation. A text scan cannot see through aliasing
+ * (`let f = Function; f(code)`, as zod itself does), so these catch the direct and common indirect
+ * forms; the MV3 default CSP remains the runtime backstop for everything else.
+ */
 export const SCAN_RULES: ScanRule[] = [
-  { id: 'localhost', pattern: /localhost|127\.0\.0\.1/g },
-  { id: 'remote-import', pattern: /import\(\s*["'`]https?:/g },
-  { id: 'remote-importScripts', pattern: /importScripts\(\s*["'`]https?:/g },
-  { id: 'remote-script-src', pattern: /<script[^>]+src\s*=\s*["'`]?https?:/gi },
-  { id: 'eval', pattern: /(?<![\w$.])eval\s*\(/g },
-  // Matches `new Function(` and the bare `Function(` call minifiers emit.
-  { id: 'function-constructor', pattern: /(?<![\w$.])(?:new\s+)?Function\s*\(/g },
+  { id: 'localhost', pattern: /localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0/g },
+  // import("https://...") and protocol relative import("//...").
+  { id: 'remote-import', pattern: /import\(\s*["'`](?:https?:)?\/\//g },
+  { id: 'remote-importScripts', pattern: /importScripts\(\s*["'`](?:https?:)?\/\//g },
+  { id: 'remote-script-src', pattern: /<script[^>]+src\s*=\s*["'`]?(?:https?:)?\/\//gi },
+  // Building script elements is how remote code gets injected; the bundles have none today.
+  { id: 'script-element', pattern: /createElement\(\s*["'`]script["'`]\s*\)/gi },
+  // Any reference to eval: eval(x), (0,eval)(x), globalThis.eval(x), eval`x`.
+  { id: 'eval', pattern: /(?<![\w$])eval(?![\w$])/g },
+  // Calls of Function, bare or through a global: Function(x), new Function(x),
+  // window.Function(x), new self.Function(x), Function`x`.
+  { id: 'function-constructor', pattern: /(?<![\w$])Function\s*[(`]/g },
 ]
 
 export interface ScanFinding {

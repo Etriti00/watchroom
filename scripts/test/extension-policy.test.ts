@@ -89,6 +89,27 @@ describe('checkManifest', () => {
     expect(errors.join('\n')).toMatch(reason)
   })
 
+  it.each([
+    ['http://watchroom.example', /must be https/],
+    ['https://localhost:5173', /loopback/],
+    ['https://127.0.0.1', /loopback/],
+    ['https://[::1]', /loopback/],
+    ['https://app.localhost', /loopback/],
+    ['https://watchroom.example/', /exact origin/],
+    ['https://watchroom.example/app', /exact origin/],
+    ['not a url', /not a URL/],
+  ])('rejects the app origin %s', (origin, reason) => {
+    const m = good()
+    m.content_scripts![0]!.matches = [`${origin}/*`]
+    expect(checkManifest(m, { ...ctx, appOrigins: [origin] }).join('\n')).toMatch(reason)
+  })
+
+  it('rejects all_frames on a CSS only entry', () => {
+    const m = good()
+    m.content_scripts!.push({ matches: ['https://www.youtube.com/*'], all_frames: true })
+    expect(checkManifest(m, ctx).join('\n')).toMatch(/all_frames/)
+  })
+
   it('accepts a web accessible resource limited to site hosts with a dynamic url', () => {
     const m = good()
     m.web_accessible_resources = [{ matches: ['https://www.youtube.com/*'], use_dynamic_url: true }]
@@ -109,12 +130,22 @@ describe('scanBundle', () => {
     ['eval', 'x=eval(code)'],
     ['function-constructor', 'new Function("a", body)'],
     ['function-constructor', 'f=Function(body)'],
+    ['eval', '(0,eval)(code)'],
+    ['eval', 'globalThis.eval(code)'],
+    ['function-constructor', 'window.Function(code)'],
+    ['function-constructor', 'new self.Function("a", body)'],
+    ['function-constructor', 'Function`return this`'],
+    ['remote-import', 'import("//cdn.test/x.js")'],
+    ['script-element', 'document.createElement("script")'],
+    ['localhost', 'http://[::1]:8787'],
   ])('flags %s', (rule, source) => {
     expect(scanBundle('b.js', source, allow).map((f) => f.rule)).toContain(rule)
   })
 
   it('does not flag lookalike identifiers', () => {
-    expect(scanBundle('b.js', 'isFunction(x);obj.eval(y);retrieval(z)', [])).toEqual([])
+    expect(scanBundle('b.js', 'isFunction(x);evaluate(y);retrieval(z);myFunction`a`', [])).toEqual(
+      [],
+    )
   })
 
   it('accepts an allowlisted occurrence only in its own file', () => {
