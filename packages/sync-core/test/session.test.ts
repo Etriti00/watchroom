@@ -38,13 +38,14 @@ class FakePlayer implements PlayerAdapter {
 function setup() {
   let now = 1_000
   const sent: Array<{ a: string; p: number }> = []
+  const statuses: string[] = []
   const player = new FakePlayer()
   const session = new SyncSession(player, {
     now: () => now,
     clock: () => ({ offset: 0, ready: true, rtt: 20 }),
     canControl: () => true,
     sendControl: (a, p) => sent.push({ a, p }),
-    sendStatus: () => {},
+    sendStatus: (s, sync) => statuses.push(`${s}|${sync}`),
     onBlocked: () => {},
     onAutoplayBlocked: () => {},
     setTimeout: () => null,
@@ -62,7 +63,7 @@ function setup() {
     waitingFor: [],
     ...over,
   })
-  return { player, session, sent, state, advance: (ms: number) => (now += ms) }
+  return { player, session, sent, statuses, state, advance: (ms: number) => (now += ms) }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -99,5 +100,15 @@ describe('SyncSession intent detection', () => {
     await player.play()
     expect(sent.map((x) => x.a)).toEqual(['play'])
     session.dispose()
+  })
+})
+
+describe('SyncSession status reports', () => {
+  it('re-announces an unchanged status on request, for a new connection', () => {
+    const { session, statuses } = setup()
+    session.resendStatus()
+    session.resendStatus()
+    // The same status twice: an unchanged report is not suppressed when explicitly requested.
+    expect(statuses).toEqual(['ready|in_sync', 'ready|in_sync'])
   })
 })
