@@ -33,10 +33,18 @@ import {
 } from './livekit.js'
 import { logSalt, testOverride, type ConfigEnv } from './config.js'
 import { createLogger, roomHash, type Logger, type Reason } from './logger.js'
+import {
+  closeCodeLabel,
+  createMetrics,
+  driftValue,
+  syncTransition,
+  type Metrics,
+  type MetricsEnv,
+} from './metrics.js'
 import { Bucket, randomId, safeEqual, sha256 } from './util.js'
 
 /** Timing overrides in ConfigEnv apply only in local (see config.ts); production uses defaults. */
-export interface Env extends LiveKitEnv, ConfigEnv {
+export interface Env extends LiveKitEnv, ConfigEnv, MetricsEnv {
   ROOM: DurableObjectNamespace<Room>
 }
 
@@ -89,6 +97,12 @@ interface Attachment {
   /** Microphone and camera flags, kept here so they survive hibernation. */
   voice: { mic: boolean; cam: boolean }
   openedAt: number
+  /** Set at hello, for metrics: client kind, when hello was handled, the current sync class. */
+  kind?: 'web' | 'ext'
+  helloAt?: number
+  syncSince?: number
+  /** The first ready and in sync status after hello was already measured. */
+  joinedInSync?: boolean
 }
 
 const UNCLAIMED_TTL_MS = 60_000
@@ -134,13 +148,14 @@ export class Room extends DurableObject<Env> {
 
   /** Bound to this room's roomHash once the constructor's async setup runs. */
   private log: Logger = createLogger('room-do')
+  private metrics: Metrics = createMetrics({})
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     void ctx.blockConcurrencyWhile(async () => {
-      this.log = createLogger('room-do', {
-        roomHash: await roomHash(logSalt(env), ctx.id.toString()),
-      })
+      const hash = await roomHash(logSalt(env), ctx.id.toString())
+      this.log = createLogger('room-do', { roomHash: hash })
+      this.metrics = createMetrics(env, hash)
       this.meta = (await ctx.storage.get<Meta>('meta')) ?? null
       const pb = await ctx.storage.get<PlaybackRecord>('playback')
       if (pb) this.playback = { ...pb, excused: pb.excused ?? [] }
@@ -166,6 +181,7 @@ export class Room extends DurableObject<Env> {
       settings: { controlMode: 'everyone', locked: false, waitForBuffering: true, mode },
     }
     await this.ctx.storage.put('meta', this.meta)
+    this.metrics.emit({ event: 'room', blob2: 'created' })
     await this.ctx.storage.setAlarm(
       now + testOverride(this.env, 'UNCLAIMED_TTL_MS', UNCLAIMED_TTL_MS),
     )
@@ -238,6 +254,7 @@ export class Room extends DurableObject<Env> {
       return
     }
     if (!this.allow(a.connId, 'all') || !this.allow(a.connId, msg.t)) {
+      this.metrics.emit({ event: 'rate_limited', blob2: msg.t, double1: 1 })
       this.violation(ws, a)
       if (msg.t !== 'ping' && msg.t !== 'react' && msg.t !== 'status') {
         this.send(ws, {
@@ -306,7 +323,25 @@ export class Room extends DurableObject<Env> {
   private async onDisconnect(ws: WebSocket, code: number): Promise<void> {
     const a = this.att(ws)
     if (!a) return
-    this.log.info('ws.close', { connId: a.connId, code, durationMs: Date.now() - a.openedAt })
+    const now = Date.now()
+    this.log.info('ws.close', { connId: a.connId, code, durationMs: now - a.openedAt })
+    this.metrics.emit({
+      event: 'ws_close',
+      blob2: closeCodeLabel(code),
+      blob3: a.kind ?? 'none',
+      double1: now - a.openedAt,
+    })
+    if (a.role === 'player' && a.memberId && a.syncSince !== undefined) {
+      const t = syncTransition({ sync: a.sync, since: a.syncSince }, null, now)
+      if (t.finished)
+        this.metrics.emit({
+          event: 'sync_interval',
+          blob2: t.finished.sync,
+          blob3: a.kind ?? 'none',
+          double1: t.finished.ms,
+          double2: driftValue(a.drift),
+        })
+    }
     // Per connection rate state goes with the connection, including sockets that never said hello.
     this.buckets.delete(a.connId)
     this.violations.delete(a.connId)
@@ -381,6 +416,10 @@ export class Room extends DurableObject<Env> {
     a.memberId = member.id
     a.role = msg.client.role
     a.status = a.role === 'player' ? 'ready' : 'no_player'
+    a.kind = msg.client.kind
+    // The sync clock starts with the first status report, not here: until then the default class
+    // says nothing about the player (media may still be loading).
+    a.helloAt = Date.now()
     ws.serializeAttachment(a)
     await this.persistMember(member)
     await this.ctx.storage.put('meta', meta)
@@ -400,6 +439,13 @@ export class Room extends DurableObject<Env> {
     })
     this.broadcastMember(member.id, 'join', ws)
     this.log.info('hello.ok', { role: a.role, kind: msg.client.kind, resumed: !newToken })
+    this.metrics.emit({
+      event: 'hello',
+      blob2: 'ok',
+      blob3: msg.client.kind,
+      double1: a.helloAt - a.openedAt,
+      double2: this.onlineMemberIds().size,
+    })
   }
 
   private async onControl(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'ctl' }>) {
@@ -446,6 +492,8 @@ export class Room extends DurableObject<Env> {
     // Someone chose to play: stop waiting for whoever is stuck right now. A new title starts fresh.
     const excused =
       msg.a === 'load' ? [] : msg.a === 'play' ? this.stalledPlayerIds() : this.playback.excused
+    // A play or a new title from a member ends an automatic wait by hand.
+    if (this.playback.autoPaused) this.emitWaitEnd('user')
     this.playback = { ...next, autoPaused: false, waitSince: null, excused }
     meta.lastActivityAt = Date.now()
     await this.ctx.storage.put('playback', this.playback)
@@ -457,11 +505,42 @@ export class Room extends DurableObject<Env> {
       ack: msg.id,
     })
     this.log.info('control.applied', { action: msg.a, lead, revision: next.revision })
+    this.metrics.emit({
+      event: 'control',
+      blob2: msg.a,
+      double1: lead,
+      double2: this.onlineMemberIds().size,
+    })
   }
 
   private onStatus(ws: WebSocket, a: Attachment, msg: Extract<ClientMessage, { t: 'status' }>) {
     if (a.role !== 'player') return
-    if (msg.s !== a.status) a.statusSince = Date.now()
+    const now = Date.now()
+    if (msg.s !== a.status) a.statusSince = now
+    if (a.syncSince === undefined) {
+      a.syncSince = now
+    } else {
+      const t = syncTransition({ sync: a.sync, since: a.syncSince }, msg.sync, now)
+      if (t.finished) {
+        this.metrics.emit({
+          event: 'sync_interval',
+          blob2: t.finished.sync,
+          blob3: a.kind ?? 'none',
+          double1: t.finished.ms,
+          // Drift at the end of the finished interval, the last one reported in that class.
+          double2: driftValue(a.drift),
+        })
+      }
+      a.syncSince = t.clock.since
+    }
+    if (!a.joinedInSync && a.helloAt && msg.s === 'ready' && msg.sync === 'in_sync') {
+      a.joinedInSync = true
+      this.metrics.emit({
+        event: 'join_to_in_sync',
+        blob2: a.kind ?? 'none',
+        double1: now - a.helloAt,
+      })
+    }
     a.status = msg.s
     if (!isStalled(msg.s) && this.playback.excused.includes(a.memberId!)) {
       this.playback = {
@@ -620,8 +699,20 @@ export class Room extends DurableObject<Env> {
     await this.armAlarm()
   }
 
+  /** Records how an automatic wait ended; call before the playback state is replaced. */
+  private emitWaitEnd(how: 'auto' | 'user' | 'timeout') {
+    this.metrics.emit({
+      event: 'wait',
+      blob2: how,
+      double1: this.playback.waitSince ? Date.now() - this.playback.waitSince : 0,
+      double2: this.playback.waitingFor.length,
+    })
+  }
+
   private async resumeFromWait(by: 'auto' | 'user', excuse: string[]) {
     if (!this.playback.autoPaused) return
+    // An automatic resume that excuses stalled players is the wait timing out.
+    this.emitWaitEnd(by === 'auto' && excuse.length > 0 ? 'timeout' : by)
     const next = applyControl(this.playback, { a: 'play' }, Date.now() + this.currentLead() + 300)
     const excused = [...new Set([...this.playback.excused, ...excuse])]
     this.playback = next
@@ -707,11 +798,13 @@ export class Room extends DurableObject<Env> {
     }
     if (meta.claimDeadline && now >= meta.claimDeadline && meta.hostMemberId === null) {
       this.log.info('room.unclaimed')
+      this.metrics.emit({ event: 'room', blob2: 'unclaimed', double1: now - meta.createdAt })
       return this.destroy()
     }
     const idleMs = testOverride(this.env, 'IDLE_EXPIRY_MS', 86_400_000)
     if (sockets.length === 0 && now - meta.lastActivityAt >= idleMs) {
       this.log.info('room.expired')
+      this.metrics.emit({ event: 'room', blob2: 'expired', double1: now - meta.createdAt })
       return this.destroy()
     }
     if (this.playback.autoPaused) this.evaluateWait()
@@ -916,6 +1009,7 @@ export class Room extends DurableObject<Env> {
 
   private helloFail(ws: WebSocket, a: Attachment, code: number, text: string, reason: Reason) {
     this.log.info('hello.fail', { connId: a.connId, code, reason })
+    this.metrics.emit({ event: 'hello', blob2: `fail:${reason}`, blob3: 'none' })
     this.closeWs(ws, code, text)
   }
 

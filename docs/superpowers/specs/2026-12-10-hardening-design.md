@@ -375,7 +375,7 @@ Binding `METRICS`. Within the documented limits (20 blobs, 20 doubles, 1 index o
 
 | Event (`blob1`) | `blob2` | `blob3` | `double1` | `double2` |
 |---|---|---|---|---|
-| `http` | route template (`/v1/rooms`, `/v1/rooms/:id`, `ws`, `health`) | status class (`2xx` to `5xx`) | latency ms | 0 |
+| `http` | route template (`/v1/rooms`, `/v1/rooms/:id`, `ws`, `health`, `/v1/other`) | status class (`2xx` to `5xx`) | latency ms | 0 |
 | `ws_close` | close code | client kind (`web`, `ext`, `none`) | socket lifetime ms | 0 |
 | `hello` | `ok` or `fail:<reason>` | client kind | ms from open to hello handled | online members after |
 | `control` | action | none | lead ms (`control_to_effective_ms`) | online members |

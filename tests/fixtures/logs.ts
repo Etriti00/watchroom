@@ -36,3 +36,24 @@ export function workerLogLines(): LogLine[] {
   }
   return lines
 }
+
+export interface MetricLine {
+  index: string
+  blobs: [string, string, string]
+  doubles: [number, number]
+}
+
+/** Data points the test Worker echoes (METRICS_ECHO, local only). */
+export function metricLines(): MetricLine[] {
+  const out: MetricLine[] = []
+  for (const raw of readFileSync(LOG_FILE, 'utf8').split('\n')) {
+    const start = raw.indexOf('{"metric":')
+    if (start < 0) continue
+    try {
+      out.push((JSON.parse(raw.slice(start)) as { metric: MetricLine }).metric)
+    } catch {
+      // A partially written last line; the next read sees it whole.
+    }
+  }
+  return out
+}

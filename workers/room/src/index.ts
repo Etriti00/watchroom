@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { CreateRoomRequest, RoomId, type CreateRoomResponse } from '@watchroom/protocol'
 import { creationGate, logSalt, readinessProblems, testOverride } from './config.js'
 import { createLogger, roomHash } from './logger.js'
+import { createMetrics, routeTemplate, statusClass } from './metrics.js'
 import { Room, type Env } from './room.js'
 import { Bucket, randomId, sha256 } from './util.js'
 
@@ -57,7 +58,17 @@ app.use('*', async (c, next) => {
   const incoming = c.req.header('x-request-id')
   const requestId = incoming && /^[A-Za-z0-9_-]{8,64}$/.test(incoming) ? incoming : randomId(9)
   c.set('requestId', requestId)
+  const started = Date.now()
   await next()
+  const route = routeTemplate(new URL(c.req.url).pathname)
+  if (route) {
+    createMetrics(c.env).emit({
+      event: 'http',
+      blob2: route,
+      blob3: statusClass(c.res.status),
+      double1: Date.now() - started,
+    })
+  }
   // Upgrade responses from the Durable Object carry immutable headers.
   if (c.res.status !== 101) c.res.headers.set('X-Request-Id', requestId)
 })
@@ -173,7 +184,10 @@ app.get('/v1/rooms/:id', async (c) => {
   const id = c.req.param('id')
   if (!RoomId.safeParse(id).success) return problem(404, 'Party not found', rid)
   const info = await c.env.ROOM.get(c.env.ROOM.idFromName(id)).info()
-  if (!info) return problem(404, 'Party not found', rid)
+  if (!info) {
+    createMetrics(c.env).emit({ event: 'room_info_miss', blob2: 'info', double1: 1 })
+    return problem(404, 'Party not found', rid)
+  }
   return c.json({ ...info, roomId: id })
 })
 
@@ -194,7 +208,10 @@ app.get('/v1/rooms/:id/ws', async (c) => {
   // The Durable Object logs ws.open with this id; any client supplied value was validated above.
   const forwarded = new Request(c.req.raw)
   forwarded.headers.set('x-request-id', rid)
-  return c.env.ROOM.get(c.env.ROOM.idFromName(id)).fetch(forwarded)
+  const res = await c.env.ROOM.get(c.env.ROOM.idFromName(id)).fetch(forwarded)
+  if (res.status === 404)
+    createMetrics(c.env).emit({ event: 'room_info_miss', blob2: 'ws', double1: 1 })
+  return res
 })
 
 app.all('/v1/*', (c) => problem(404, 'Not found', c.get('requestId')))
