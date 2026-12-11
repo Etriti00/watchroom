@@ -12,16 +12,25 @@ const media = {
 }
 
 let proxy: ChaosProxy
+const clients: TestClient[] = []
 test.beforeEach(async () => {
   proxy = await ChaosProxy.start()
 })
 test.afterEach(async () => {
+  for (const c of clients.splice(0)) c.close()
   await proxy.close()
 })
 
+/** A TestClient that is closed after the test, whatever its outcome. */
+function client(roomId: string, base?: string): TestClient {
+  const c = new TestClient(roomId, ORIGIN, {}, base)
+  clients.push(c)
+  return c
+}
+
 async function hostedRoom(hostVia: 'direct' | 'proxy') {
   const { json } = await createRoom()
-  const host = new TestClient(json.roomId, ORIGIN, {}, hostVia === 'proxy' ? proxy.url : undefined)
+  const host = client(json.roomId, hostVia === 'proxy' ? proxy.url : undefined)
   const welcome = await host.hello('Host', { claim: json.claimToken })
   host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
   await host.next('state', (s) => s.ack === 'l')
@@ -33,7 +42,7 @@ async function hostedRoom(hostVia: 'direct' | 'proxy') {
 for (const kind of ['fin', 'rst'] as const) {
   test(`a severed guest resumes as the same member with the room intact (${kind})`, async () => {
     const { roomId, host, revision } = await hostedRoom('direct')
-    const guest = new TestClient(roomId, ORIGIN, {}, proxy.url)
+    const guest = client(roomId, proxy.url)
     const gw = await guest.hello('Guest')
     await host.next('member', (m) => m.op === 'join' && m.member.id === gw.memberId)
 
@@ -41,19 +50,17 @@ for (const kind of ['fin', 'rst'] as const) {
     await guest.waitClose()
     await host.next('member', (m) => m.op === 'leave' && m.member.id === gw.memberId, 10_000)
 
-    const again = new TestClient(roomId, ORIGIN, {}, proxy.url)
+    const again = client(roomId, proxy.url)
     const w = await again.hello('Guest', { token: gw.token })
     expect(w.memberId).toBe(gw.memberId)
     expect(w.state).toMatchObject({ mediaId: media.mediaId, playing: true, revision })
     await host.next('member', (m) => m.op === 'join' && m.member.id === gw.memberId)
     expect(proxy.stats.accepted).toBe(2)
-    again.close()
-    host.close()
   })
 
   test(`a host severed past the grace period hands over to a member (${kind})`, async () => {
     const { roomId, host, welcome } = await hostedRoom('proxy')
-    const guest = new TestClient(roomId)
+    const guest = client(roomId)
     const gw = await guest.hello('Guest')
     expect(gw.host).toBe(welcome.memberId)
 
@@ -62,6 +69,5 @@ for (const kind of ['fin', 'rst'] as const) {
     // HOST_GRACE_MS is 2 s in the local test environment.
     const h = await guest.next('host', () => true, 10_000)
     expect(h).toMatchObject({ member: gw.memberId, reason: 'left' })
-    guest.close()
   })
 }

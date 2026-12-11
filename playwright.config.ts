@@ -34,7 +34,8 @@ export default defineConfig({
     // Loads the E2E build of the extension (pnpm --filter @watchroom/extension build:e2e).
     { name: 'extension', testDir: 'tests/extension', grepInvert: /@perf/ },
     // Connection faults through a TCP proxy (ADR 0013). Serial and after the parallel projects:
-    // the journeys measure sync after recovery, and parallel browsers would distort it.
+    // the journeys measure sync after recovery, and parallel browsers would distort it. perf runs
+    // after chaos, so a chaos failure also skips the sync latency gates.
     {
       name: 'chaos',
       testDir: 'tests/chaos',

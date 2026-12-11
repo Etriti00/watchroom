@@ -8,7 +8,8 @@ import { API } from './wsclient'
  *
  * Modes: pass through (default), `severAll()` (abrupt close of every open connection, with a FIN
  * or an RST), `blackhole(true)` (connections stay open but nothing is forwarded, like a peer that
- * vanished), `refuse(true)` (new connections are reset at once). `refuseAfter: n` refuses every
+ * vanished), `refuse(true)` (new connections are accepted and reset at once, which a client sees as
+ * a failed connection, though not as a true ECONNREFUSED). `refuseAfter: n` refuses every
  * connection after the first n.
  */
 export class ChaosProxy {
@@ -34,8 +35,14 @@ export class ChaosProxy {
   static async start(opts: { refuseAfter?: number } = {}): Promise<ChaosProxy> {
     const target = new URL(API)
     let proxy: ChaosProxy | null = null
-    const server = net.createServer((client) => proxy!.accept(client, target, opts.refuseAfter))
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    // Half open, so a FIN from one side is forwarded as a FIN, not turned into a full close.
+    const server = net.createServer({ allowHalfOpen: true }, (client) =>
+      proxy!.accept(client, target, opts.refuseAfter),
+    )
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(0, '127.0.0.1', resolve)
+    })
     proxy = new ChaosProxy(server, (server.address() as net.AddressInfo).port)
     return proxy
   }
@@ -93,12 +100,15 @@ export class ChaosProxy {
     }
     this.stats.accepted++
     this.stats.open++
-    const upstream = this.track(net.connect(Number(target.port), target.hostname))
+    const upstream = this.track(
+      net.connect({ port: Number(target.port), host: target.hostname, allowHalfOpen: true }),
+    )
     const pair: [net.Socket, net.Socket] = [client, upstream]
     this.pairs.add(pair)
     const forward = (from: net.Socket, to: net.Socket) => {
+      // Backpressure is ignored: test traffic (including the video file) is small and local.
       from.on('data', (chunk) => {
-        if (!this.dark && !to.destroyed) to.write(chunk)
+        if (!this.dark && !to.destroyed && !to.writableEnded) to.write(chunk)
       })
       // A clean close on one side ends the other, as a direct connection would.
       from.on('end', () => to.end())

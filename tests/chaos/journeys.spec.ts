@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Browser, type BrowserContext } from '@playwright/test'
 import { ChaosProxy } from '../fixtures/chaos'
 import {
   joinParty,
@@ -16,19 +16,27 @@ import {
 const RECOVERY_BUDGET_MS = 15_000
 
 let proxy: ChaosProxy
+const contexts: BrowserContext[] = []
 test.beforeEach(async () => {
   proxy = await ChaosProxy.start()
 })
 test.afterEach(async () => {
+  for (const ctx of contexts.splice(0)) await ctx.close()
   await proxy.close()
 })
 
-async function party(browser: import('@playwright/test').Browser) {
+async function party(browser: Browser) {
   const host = await newPerson(browser, 'Alex')
   const guest = await newPerson(browser, 'Sam')
+  contexts.push(host.ctx, guest.ctx)
   const url = await startParty(host.page, 'Alex')
   await joinParty(guest.page, proxy.via(url), 'Sam')
-  return { host, guest }
+  await host.page.getByRole('tab', { name: /People/ }).click()
+  const sam = host.page.getByRole('list', { name: 'People' }).getByRole('listitem').filter({
+    hasText: 'Sam',
+  })
+  await expect(sam).toHaveCount(1)
+  return { host, guest, sam }
 }
 
 test('J1: a guest whose connections are severed during playback recovers in sync', async ({
@@ -44,11 +52,18 @@ test('J1: a guest whose connections are severed during playback recovers in sync
   await expect(gv).toHaveJSProperty('paused', false)
   await expect.poll(() => gv.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeGreaterThan(1)
 
+  // Hold the outage open (refuse reconnects) so it is observable, then cut every connection.
+  proxy.refuse(true)
   proxy.severAll('rst')
   const connection = guest.page.getByTestId('connection')
   await expect(connection).toContainText('Reconnecting')
-  // The video does not stop while the connection is down.
-  await expect(gv).toHaveJSProperty('paused', false)
+  // The video keeps playing while the guest is offline.
+  const during = await gv.evaluate((v: HTMLVideoElement) => v.currentTime)
+  await expect
+    .poll(() => gv.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(during + 1)
+  await expect(connection).toContainText('Reconnecting')
+  proxy.refuse(false)
   await expect(connection).toContainText('Live', { timeout: RECOVERY_BUDGET_MS })
 
   // Back in sync within the same budget as the sync gate.
@@ -66,31 +81,29 @@ test('J1: a guest whose connections are severed during playback recovers in sync
   // The room still works both ways: the guest's pause reaches the host.
   await guest.page.keyboard.press('Space')
   await expect(hv).toHaveJSProperty('paused', true)
-  await host.ctx.close()
-  await guest.ctx.close()
 })
 
 test('J2: while new connections are refused the guest backs off, then recovers', async ({
   browser,
 }) => {
-  const { host, guest } = await party(browser)
+  const { guest, sam } = await party(browser)
   proxy.refuse(true)
   proxy.severAll('rst')
-  const connection = guest.page.getByTestId('connection')
-  await expect(connection).toContainText('Reconnecting')
-  await expect
-    .poll(() => proxy.stats.refused, { timeout: RECOVERY_BUDGET_MS })
-    .toBeGreaterThanOrEqual(4)
+  await expect(guest.page.getByTestId('connection')).toContainText('Reconnecting')
+  // The room saw the guest go.
+  await expect(sam).toHaveCount(0, { timeout: RECOVERY_BUDGET_MS })
+  await expect.poll(() => proxy.stats.refused, { timeout: 30_000 }).toBeGreaterThanOrEqual(6)
 
-  // Backoff, not a tight loop: a loop retries hundreds of times in 300 ms. With the client's
-  // jittered exponential backoff, six attempts that fast happen about twice in 100,000 runs.
-  const first = proxy.refusedAt[0]!
-  expect(proxy.refusedAt.filter((t) => t - first <= 300).length).toBeLessThanOrEqual(5)
+  // Backoff, not a fixed interval. The client waits a random time up to 250 ms doubled per
+  // attempt, so refusals 1 to 6 are five waits capped at 0.5, 1, 2, 4 and 8 s. Those add up to
+  // under 600 ms about twice in 100,000 runs; a retry every 120 ms or faster always does.
+  const [first, , , , , sixth] = proxy.refusedAt
+  expect(sixth! - first!).toBeGreaterThan(600)
 
   proxy.refuse(false)
-  await expect(connection).toContainText('Live', { timeout: RECOVERY_BUDGET_MS })
-  await host.page.getByRole('tab', { name: /People/ }).click()
-  await expect(host.page.getByRole('list', { name: 'People' })).toContainText('Sam')
-  await host.ctx.close()
-  await guest.ctx.close()
+  await expect(guest.page.getByTestId('connection')).toContainText('Live', {
+    timeout: RECOVERY_BUDGET_MS,
+  })
+  // Back as one member, not a duplicate.
+  await expect(sam).toHaveCount(1)
 })
