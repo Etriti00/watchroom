@@ -223,7 +223,7 @@ app.get('/v1/rooms/:id/ws', async (c) => {
   forwarded.headers.set('x-request-id', rid)
   // The room counts pending sockets per source by this hash, which replaces any client value;
   // the test source header has done its job here and goes no further.
-  forwarded.headers.set('x-source-key', await hashSourceKey(ip))
+  forwarded.headers.set('x-source-key', await hashSourceKey(ip, logSalt(c.env) ?? 'local'))
   forwarded.headers.delete('x-test-source')
   const res = await c.env.ROOM.get(c.env.ROOM.idFromName(id)).fetch(forwarded)
   if (res.status === 404)

@@ -407,7 +407,7 @@ Envelope: JSON object with required `t` (type). Fields marked `?` are optional. 
 | `lk` | `url`, `token`, `room`, `expiresAt` | LiveKit connection details |
 | `error` | `code`, `msg`, `ref?`, `retryAfterMs?` | Errors, never leaking internals. Codes: `bad_message`, `rate_limited`, `forbidden`, `stale`, `not_found`, `locked`, `full`, `too_large`, `unsupported_version`, `unavailable` |
 
-**Close codes** (4000 to 4999): 4400 bad hello or unsupported version, 4401 invalid token, 4403 kicked, 4404 room not found or expired, 4408 hello timeout (also: a pending socket evicted by the per source or per room pending limit, hardening 17j2), 4409 too many connections for this member (terminal for that client only, hardening 17j2), 4413 frame too large, 4423 room locked, 4429 abuse (rate limit exceeded repeatedly), 4503 room full or temporarily unavailable. Clients reconnect automatically on every code except 4403, 4404 and 4423, which show a terminal state.
+**Close codes** (4000 to 4999): 4400 bad hello or unsupported version, 4401 invalid token, 4403 kicked, 4404 room not found or expired, 4408 hello timeout (also: a pending socket evicted by the per source or per room pending limit, hardening 17j2), 4409 too many connections for this member (terminal for that client only, hardening 17j2), 4413 frame too large, 4423 room locked, 4429 abuse (rate limit exceeded repeatedly), 4503 room full or temporarily unavailable. Clients reconnect automatically on every code except the terminal set 4400, 4401, 4403, 4404, 4409, 4423 and 4503, which show a terminal state (see ADR 0004).
 
 **Limits and rate limits (enforced in the DO, token bucket per connection, in memory):**
 

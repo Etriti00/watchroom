@@ -94,7 +94,7 @@ export default defineBackground(() => {
           send({ type: 'close', code: 4404 })
           return
         }
-        ws = new WebSocket(binding.wsUrl)
+        ws = new WebSocket(binding.wsUrl, f.data.protocols ?? [])
         ws.onopen = () => send({ type: 'open' })
         ws.onmessage = (ev) =>
           typeof ev.data === 'string' && send({ type: 'message', data: ev.data })

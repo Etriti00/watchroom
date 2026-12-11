@@ -15,7 +15,8 @@ export class PortSocket implements SocketLike {
   private port: Browser.runtime.Port
 
   /** `roomId` is the party this tab joined; the relay refuses to connect anywhere else. */
-  constructor(roomId: string) {
+  /** `protocols` are the subprotocols the relay offers, including the member pass (F2). */
+  constructor(roomId: string, protocols: string[] = []) {
     this.port = browser.runtime.connect({ name: 'ws' })
     this.port.onMessage.addListener((raw) => {
       const f = PortFrame.safeParse(raw)
@@ -30,7 +31,7 @@ export class PortSocket implements SocketLike {
       }
     })
     this.port.onDisconnect.addListener(() => this.finish(1006))
-    this.port.postMessage({ type: 'open', roomId } satisfies PortFrame)
+    this.port.postMessage({ type: 'open', roomId, protocols } satisfies PortFrame)
   }
 
   private finish(code: number): void {

@@ -37,7 +37,15 @@ export type RuntimeRequest = z.infer<typeof RuntimeRequest>
 
 /** Frames on the `ws` port between a content script and the background relay. */
 export const PortFrame = z.discriminatedUnion('type', [
-  z.object({ type: z.literal('open'), roomId: RoomId.optional() }),
+  z.object({
+    type: z.literal('open'),
+    roomId: RoomId.optional(),
+    // Subprotocol tokens (RFC 6455): the protocol name and the member pass, nothing else.
+    protocols: z
+      .array(z.string().regex(/^[A-Za-z0-9._-]{1,64}$/))
+      .max(2)
+      .optional(),
+  }),
   z.object({ type: z.literal('message'), data: z.string().max(65_536) }),
   z.object({ type: z.literal('close'), code: z.number().int() }),
 ])

@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import { memberPass, wsProtocols } from '@watchroom/protocol'
 import { workerLogLines } from '../fixtures/logs'
-import { API, createRoom, TestClient } from '../fixtures/wsclient'
+import { API, createRoom, ORIGIN, TestClient } from '../fixtures/wsclient'
 
 // Connection limits (hardening 3.4 F2, journey J12). Locally every client shares one address, so
 // tests assign sources with x-test-source, which the Worker honors only in local mode.
@@ -25,13 +26,14 @@ async function roomWithHash() {
     headers: { 'content-type': 'application/json', 'x-request-id': requestId },
     body: '{}',
   })
-  const { roomId } = (await res.json()) as { roomId: string }
+  const { roomId, claimToken } = (await res.json()) as { roomId: string; claimToken: string }
   await expect
     .poll(() => workerLogLines().find((l) => l.requestId === requestId)?.roomHash)
     .toBeTruthy()
   const roomHash = workerLogLines().find((l) => l.requestId === requestId)!.roomHash
   return {
     roomId,
+    claimToken,
     evictions: () =>
       workerLogLines().filter((l) => l.event === 'ws.evicted' && l.roomHash === roomHash),
   }
@@ -109,4 +111,55 @@ test('a member holds 6 sockets without a single close; the 7th gets 4409 before 
     await c.next('chat', (m) => m.msg.text === 'still here')
     expect(c.closed).toBeNull()
   }
+})
+
+/** A returning member's socket, presenting its pass when it opens. */
+async function memberSocket(roomId: string, source: string, token: string) {
+  const c = new TestClient(
+    roomId,
+    ORIGIN,
+    { 'x-test-source': source },
+    API,
+    wsProtocols(await memberPass(token)),
+  )
+  clients.push(c)
+  await c.open()
+  return c
+}
+
+test('a returning member with its pass is never pushed out by an anonymous flood', async () => {
+  const { roomId, claimToken, evictions } = await roomWithHash()
+  const first = socket(roomId, 'home')
+  const hw = await first.hello('Sam', { claim: claimToken })
+  // The member comes back (a second tab) while the room is flooded with anonymous pending sockets.
+  for (let i = 0; i < 8; i++) await pending(roomId, `flood${i}`)
+  const back = await memberSocket(roomId, 'home', hw.token!)
+  for (let i = 8; i < 24; i++) await pending(roomId, `flood${i}`)
+  // 24 anonymous sockets against a room limit of 8: exactly 16 evicted, none of them the member.
+  await expect.poll(() => evictions().length).toBe(16)
+  expect(back.ws.readyState).toBe(WebSocket.OPEN)
+  const w = await back.hello('Sam', { token: hw.token })
+  expect(w.memberId).toBe(hw.memberId)
+})
+
+test('a forged pass counts as an anonymous socket', async () => {
+  const { roomId, evictions } = await roomWithHash()
+  const forged = await memberSocket(roomId, 'forger', 'not-a-member-token')
+  const parked: TestClient[] = []
+  for (let i = 0; i < 8; i++) parked.push(await pending(roomId, `p${i}`))
+  await serverClosed(forged)
+  expect(evictions()).toHaveLength(1)
+  for (const c of parked) expect(c.ws.readyState).toBe(WebSocket.OPEN)
+})
+
+test('a member holds at most 2 pending sockets with its pass', async () => {
+  const { roomId, evictions } = await roomWithHash()
+  const host = socket(roomId, 'home')
+  const w = await host.hello('Kim')
+  const a = await memberSocket(roomId, 'phone', w.token!)
+  const b = await memberSocket(roomId, 'laptop', w.token!)
+  const c = await memberSocket(roomId, 'tablet', w.token!)
+  await serverClosed(a)
+  expect(evictions().map((l) => l.reason)).toEqual(['pending_evicted'])
+  for (const s of [b, c]) expect(s.ws.readyState).toBe(WebSocket.OPEN)
 })

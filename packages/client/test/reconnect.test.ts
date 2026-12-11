@@ -65,4 +65,44 @@ describe('RoomClient reconnect', () => {
     expect(sockets).toHaveLength(1)
     client.close()
   })
+
+  it('a returning member offers its pass when the socket opens', async () => {
+    vi.useRealTimers()
+    const offered: string[][] = []
+    const client = new RoomClient({
+      url: 'ws://test/v1/rooms/r/ws',
+      name: 'Kim',
+      kind: 'web',
+      role: 'ui',
+      version: 'test',
+      token: 'member-token',
+      createSocket: (_url, protocols) => {
+        offered.push(protocols)
+        return new DeadNetworkSocket()
+      },
+    })
+    client.connect()
+    await vi.waitFor(() => expect(offered).toHaveLength(1))
+    const { memberPass } = await import('@watchroom/protocol')
+    expect(offered[0]).toEqual(['watchroom', `wr.pass.${await memberPass('member-token')}`])
+    client.close()
+  })
+
+  it('a new member offers only the protocol name', () => {
+    const offered: string[][] = []
+    const client = new RoomClient({
+      url: 'ws://test/v1/rooms/r/ws',
+      name: 'Kim',
+      kind: 'web',
+      role: 'ui',
+      version: 'test',
+      createSocket: (_url, protocols) => {
+        offered.push(protocols)
+        return new DeadNetworkSocket()
+      },
+    })
+    client.connect()
+    expect(offered).toEqual([['watchroom']])
+    client.close()
+  })
 })

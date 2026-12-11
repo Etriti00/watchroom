@@ -102,7 +102,7 @@ export default defineContentScript({
         role: 'player',
         version: VERSION,
         token: binding.token,
-        createSocket: () => new PortSocket(binding.roomId),
+        createSocket: (_url, protocols) => new PortSocket(binding.roomId, protocols),
       })
       client = c
       let adapter = new SiteAdapter(site, video)

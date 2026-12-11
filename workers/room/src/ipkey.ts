@@ -6,6 +6,8 @@
  * its IPv4 address. Anything that is not an IP address (the local fallback) is used unchanged.
  */
 export function ipKey(ip: string): string {
+  // Cloudflare's cf-connecting-ip gives plain IPv4 or IPv6. Rarer forms (NAT64 with an embedded
+  // dotted quad, zone ids, hex mapped IPv4) fall back to the whole address: stricter, not looser.
   const addr = ip.trim().toLowerCase()
   const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(addr)
   if (mapped) return mapped[1]!
@@ -29,11 +31,19 @@ function expandIpv6(addr: string): string[] | null {
 }
 
 /**
- * The key the Durable Object counts pending sockets by: a hash, so it never holds an address.
- * SHA 256, first 12 hex characters.
+ * The key the Durable Object counts pending sockets by: an HMAC with the log salt, first 12 hex
+ * characters, so the room never holds an address and the value cannot be reversed by hashing
+ * every IPv4 address.
  */
-export async function hashSourceKey(key: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key))
+export async function hashSourceKey(key: string, salt: string): Promise<string> {
+  const k = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(salt),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  )
+  const digest = await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(key))
   return [...new Uint8Array(digest)]
     .slice(0, 6)
     .map((b) => b.toString(16).padStart(2, '0'))

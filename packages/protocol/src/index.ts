@@ -243,6 +243,41 @@ export const CLOSE = {
   full: 4503,
 } as const
 
+// ---------------------------------------------------------------- member pass (hardening F2)
+
+/** WebSocket subprotocol a current client offers; the server echoes it. */
+export const WS_SUBPROTOCOL = 'watchroom'
+const PASS_PREFIX = 'wr.pass.'
+const PASS_RE = /^[A-Za-z0-9_-]{43}$/
+
+/**
+ * A member's pass: the SHA 256 of its token (base64url), which is what the room stores for the
+ * member. Offered as a subprotocol when the socket opens, it lets the room recognize a returning
+ * member before hello, so an anonymous flood of new sockets cannot push the member out. It is not
+ * a credential: joining still needs the token itself in hello.
+ */
+export async function memberPass(token: string): Promise<string> {
+  const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  let bin = ''
+  for (const b of new Uint8Array(d)) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+/** The subprotocols a client offers: the protocol name, and its pass when it has one. */
+export function wsProtocols(pass?: string): string[] {
+  return pass && PASS_RE.test(pass) ? [WS_SUBPROTOCOL, PASS_PREFIX + pass] : [WS_SUBPROTOCOL]
+}
+
+/** Reads a `Sec-WebSocket-Protocol` request header: whether the client speaks it, and its pass. */
+export function readWsProtocols(header: string | null): { offered: boolean; pass: string | null } {
+  const items = (header ?? '').split(',').map((p) => p.trim())
+  const raw = items.find((p) => p.startsWith(PASS_PREFIX))?.slice(PASS_PREFIX.length)
+  return {
+    offered: items.includes(WS_SUBPROTOCOL),
+    pass: raw !== undefined && PASS_RE.test(raw) ? raw : null,
+  }
+}
+
 /** Close codes after which a client must not reconnect automatically. */
 export const TERMINAL_CLOSE_CODES: ReadonlySet<number> = new Set([
   CLOSE.kicked,

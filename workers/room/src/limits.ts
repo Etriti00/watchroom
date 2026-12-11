@@ -2,11 +2,20 @@
 
 /** Pending sockets (no hello yet) one source may hold in a room. */
 export const PENDING_PER_SOURCE = 2
-/** Pending sockets a room may hold. */
+/** Pending sockets a room may hold, not counting members' (those carry a pass). */
 export const PENDING_PER_ROOM = 8
+/**
+ * Pending sockets one returning member may hold. A socket that presents a member pass is counted
+ * here only, so no anonymous flood can push a returning member out (F2, security review of #24).
+ */
+export const PENDING_PER_MEMBER = 2
 /** Established sockets one member may hold (each tab or extension relay holds one). */
 export const SOCKETS_PER_MEMBER = 6
-/** A member's socket silent this long gives way to a new one when the member is at the limit. */
+/**
+ * A member's socket silent this long gives way to a new one when the member is at the limit.
+ * Measured on the stored lastSeenAt, which lags by up to 15 s (F1), so the real silence is 15 to
+ * 30 s; a client pings every 10 s, so an active socket is never chosen.
+ */
 export const SILENT_SOCKET_MS = 30_000
 
 export interface PendingSocket {
@@ -14,6 +23,12 @@ export interface PendingSocket {
   source: string
   /** Opening order in the room. Not a clock: Date.now() can repeat for sockets opened together. */
   order: number
+}
+
+export interface Eviction {
+  id: string
+  /** Which limit made room: the newcomer's own source, or the room as a whole. */
+  scope: 'source' | 'room'
 }
 
 /**
@@ -26,14 +41,14 @@ export function pendingEvictions(
   source: string,
   perSource = PENDING_PER_SOURCE,
   perRoom = PENDING_PER_ROOM,
-): string[] {
+): Eviction[] {
   const byAge = [...pending].sort((a, b) => a.order - b.order)
-  const evict: string[] = []
+  const evict: Eviction[] = []
   const own = byAge.filter((p) => p.source === source)
-  if (own.length >= perSource)
-    evict.push(...own.slice(0, own.length - perSource + 1).map((p) => p.id))
-  const left = byAge.filter((p) => !evict.includes(p.id))
-  if (left.length >= perRoom)
-    evict.push(...left.slice(0, left.length - perRoom + 1).map((p) => p.id))
+  for (const p of own.slice(0, Math.max(0, own.length - perSource + 1)))
+    evict.push({ id: p.id, scope: 'source' })
+  const left = byAge.filter((p) => !evict.some((e) => e.id === p.id))
+  for (const p of left.slice(0, Math.max(0, left.length - perRoom + 1)))
+    evict.push({ id: p.id, scope: 'room' })
   return evict
 }

@@ -8,5 +8,5 @@ export const endedStatus: Record<EndReason, string> = {
   full: 'Party is full',
   invalid_token: 'Party ended',
   outdated: 'Update the extension',
-  too_many_connections: 'Too many tabs for this party',
+  too_many_connections: 'Too many tabs. Close one to rejoin.',
 }

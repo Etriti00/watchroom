@@ -10,7 +10,7 @@ describe('pendingEvictions (hardening 3.4 F2): the newest socket always wins', (
 
   it('evicts the oldest pending socket of the same source at 2 per source', () => {
     const pending = [p('new', 's1', 3), p('old', 's1', 1), p('other', 's2', 0)]
-    expect(pendingEvictions(pending, 's1')).toEqual(['old'])
+    expect(pendingEvictions(pending, 's1')).toEqual([{ id: 'old', scope: 'source' }])
   })
 
   it('leaves other sources alone at the per source limit', () => {
@@ -19,7 +19,7 @@ describe('pendingEvictions (hardening 3.4 F2): the newest socket always wins', (
 
   it('evicts the oldest pending socket in the room at 8 per room', () => {
     const pending = Array.from({ length: 8 }, (_, i) => p(`x${i}`, `s${i}`, 10 - i))
-    expect(pendingEvictions(pending, 'new-source')).toEqual(['x7'])
+    expect(pendingEvictions(pending, 'new-source')).toEqual([{ id: 'x7', scope: 'room' }])
   })
 
   it('applies both limits, without evicting one socket twice', () => {
@@ -29,6 +29,6 @@ describe('pendingEvictions (hardening 3.4 F2): the newest socket always wins', (
       p('mine-new', 'me', 20),
     ]
     // The per source eviction frees a room slot, so the room limit needs nothing more.
-    expect(pendingEvictions(pending, 'me')).toEqual(['mine-old'])
+    expect(pendingEvictions(pending, 'me')).toEqual([{ id: 'mine-old', scope: 'source' }])
   })
 })

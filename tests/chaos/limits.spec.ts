@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { expect, test } from '@playwright/test'
+import { memberPass, wsProtocols } from '@watchroom/protocol'
 import { ChaosProxy } from '../fixtures/chaos'
 import { LOG_SALT, workerLogLines } from '../fixtures/logs'
 import { ManagedWorker } from '../fixtures/worker'
@@ -14,13 +15,19 @@ test.afterEach(async () => {
   for (const f of cleanups.splice(0)) await f()
 })
 
-function socket(roomId: string, source: string, base = API) {
-  const c = new TestClient(roomId, ORIGIN, { 'x-test-source': source }, base)
+function socket(roomId: string, source: string, base = API, protocols: string[] = []) {
+  const c = new TestClient(roomId, ORIGIN, { 'x-test-source': source }, base, protocols)
   clients.push(c)
   return c
 }
 
 const HELLO = { t: 'hello', pv: [1, 1], client: { kind: 'web', ver: 'test', role: 'ui' } } as const
+
+/**
+ * How long the reconnecting host waits before hello: a slow mobile round trip. Locally a round trip
+ * is about 1 ms, too short for any flood to matter; this is the window the attack targets.
+ */
+const SLOW_HELLO_MS = 300
 
 test('J12: the host reconnects ten times while four sources keep the pending slots full', async () => {
   test.setTimeout(120_000)
@@ -37,32 +44,41 @@ test('J12: the host reconnects ten times while four sources keep the pending slo
   const host = socket(roomId, 'host', proxy.url)
   const hw = await host.hello('Host', { claim: claimToken })
 
-  // Four attacker sources, two pending sockets each, refilled as soon as the server closes one.
-  // Locally a server initiated close leaves the client in CLOSING without a close event (see
-  // limits.spec.ts in the API project), so the refill watches readyState.
-  const attackers = new Map<TestClient, string>()
-  const refill = (source: string) => attackers.set(socket(roomId, source), source)
-  for (const source of ['x1', 'x2', 'x3', 'x4']) for (let i = 0; i < 2; i++) refill(source)
+  // The flood from the security review of #24: fresh upgrades from rotating networks, faster
+  // than one round trip, so each one evicts the oldest anonymous pending socket. Closed attacker
+  // sockets are dropped from the list (locally a server initiated close only reaches CLOSING).
+  const attackers = new Set<TestClient>()
   let attacking = true
-  let refills = 0
+  let opened = 0
   const loop = (async () => {
     while (attacking) {
-      for (const [c, source] of attackers) {
-        if (c.ws.readyState === WebSocket.CLOSING || c.ws.readyState === WebSocket.CLOSED) {
+      for (const c of attackers)
+        if (c.ws.readyState !== WebSocket.OPEN && c.ws.readyState !== WebSocket.CONNECTING)
           attackers.delete(c)
-          refill(source)
-          refills++
-        }
-      }
+      attackers.add(socket(roomId, `x${opened++ % 16}`))
       await new Promise((r) => setTimeout(r, 5))
     }
   })()
+
+  // Control: a brand new joiner without a pass, as slow as the host below, is pushed out. This
+  // shows the flood is strong enough to lock people out, and that the pass is what protects.
+  const newcomer = socket(roomId, 'newcomer')
+  await newcomer.open()
+  await new Promise((r) => setTimeout(r, SLOW_HELLO_MS))
+  expect(newcomer.ws.readyState).not.toBe(WebSocket.OPEN)
 
   try {
     let token = hw.token!
     for (let i = 0; i < 10; i++) {
       proxy.severAll('rst')
-      const again = socket(roomId, 'host', proxy.url)
+      // A returning member presents its pass when the socket opens, so the flood cannot push it
+      // out however long its hello takes.
+      const again = socket(roomId, 'host', proxy.url, wsProtocols(await memberPass(token)))
+      await again.open()
+      const openedBefore = opened
+      await new Promise((r) => setTimeout(r, SLOW_HELLO_MS))
+      // The flood really ran during this socket's pending window: more than the room limit.
+      expect(opened - openedBefore).toBeGreaterThan(8)
       const w = await again.hello('Host', { token })
       expect(w.memberId).toBe(hw.memberId)
       expect(w.host).toBe(hw.memberId)
@@ -72,16 +88,17 @@ test('J12: the host reconnects ten times while four sources keep the pending slo
     attacking = false
     await loop
   }
-  // The attack was real: pending sockets were evicted and refilled throughout.
+  // The attack was real: attacker sockets were evicted throughout.
   const roomHash = workerLogLines().find((l) => l.requestId === requestId)?.roomHash
   const evicted = workerLogLines().filter(
     (l) => l.event === 'ws.evicted' && l.roomHash === roomHash,
   )
   test.info().annotations.push({
     type: 'attack',
-    description: `${evicted.length} evictions, ${refills} refills`,
+    description: `${evicted.length} evictions, ${opened} attacker sockets`,
   })
-  expect(evicted.length).toBeGreaterThanOrEqual(10)
+  // Nearly every attacker socket evicted another; the last few upgrades were still in flight.
+  expect(evicted.length).toBeGreaterThan(opened / 2)
 })
 
 /** Silence long enough for a socket to count as a ghost (limits.ts SILENT_SOCKET_MS is 30 s). */

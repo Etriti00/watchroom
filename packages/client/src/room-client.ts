@@ -1,7 +1,9 @@
 import {
   PROTOCOL_VERSION,
   TERMINAL_CLOSE_CODES,
+  memberPass,
   parseServerFrame,
+  wsProtocols,
   type ChatMessage,
   type ClientMessageInput,
   type Member,
@@ -50,7 +52,8 @@ export interface RoomClientOptions {
   version: string
   token?: string | undefined
   claim?: string | undefined
-  createSocket?: (url: string) => SocketLike
+  /** `protocols` are the WebSocket subprotocols to offer, including the member pass (F2). */
+  createSocket?: (url: string, protocols: string[]) => SocketLike
   onToken?: (token: string) => void
 }
 
@@ -99,6 +102,10 @@ export class RoomClient {
   private stopped = false
   private token: string | undefined
   private claim: string | undefined
+  /** The member pass for `passToken`, computed before a connection that presents a token. */
+  private pass: string | undefined
+  private passToken: string | undefined
+  private opening = false
 
   constructor(private readonly opts: RoomClientOptions) {
     this.token = opts.token
@@ -147,9 +154,30 @@ export class RoomClient {
 
   connect(): void {
     this.stopped = false
+    const token = this.token
+    if (token === undefined || this.passToken === token) {
+      this.open()
+      return
+    }
+    // Hashing the token is asynchronous; a returning member connects as soon as it is ready. If
+    // hashing fails, the member connects without a pass, as an older client would.
+    if (this.opening) return
+    this.opening = true
+    const ready = (pass: string | undefined) => {
+      this.opening = false
+      this.pass = pass
+      this.passToken = token
+      if (!this.stopped && this.ws === null) this.open()
+    }
+    memberPass(token).then(ready, () => ready(undefined))
+  }
+
+  private open(): void {
     const create =
-      this.opts.createSocket ?? ((u: string) => new WebSocket(u) as unknown as SocketLike)
-    const ws = create(this.opts.url)
+      this.opts.createSocket ??
+      ((u: string, p: string[]) => new WebSocket(u, p) as unknown as SocketLike)
+    const pass = this.passToken === this.token ? this.pass : undefined
+    const ws = create(this.opts.url, wsProtocols(pass))
     this.ws = ws
     ws.onopen = () => {
       this.send({
