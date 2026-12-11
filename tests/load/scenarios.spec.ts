@@ -131,6 +131,8 @@ test('steady: every room plays for the whole window', async () => {
     await fleet.drive(SECONDS * 1000)
     return { fleet }
   })
+  // Guests join one by one in this scenario, so a refused connection is a finding, not load.
+  expect(r.connectRetries, 'refused connections while joining one by one').toBe(0)
   expectHealthy(r)
 })
 

@@ -16,6 +16,8 @@ test('controls fan out to every member of 5 rooms of 8, in order and without los
     const s = fleet.stats()
     test.info().annotations.push({ type: 'fan out', description: JSON.stringify(s.latency) })
     expect(s.connectFailures).toBe(0)
+    // Guests join one by one here, so even a retried refusal means something is wrong.
+    expect(s.connectRetries).toBe(0)
     expect(s.members).toBe(40)
     // 5 rooms, 7 receivers, about 10 controls each. With nothing lost or unacked, every control
     // sent was checked at every receiver; the loose floor only guards against a stalled timer.

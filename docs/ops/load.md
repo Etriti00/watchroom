@@ -34,4 +34,6 @@ The run fails on any unacknowledged control, error reply, unexpected close, lost
 
 ## Calibration
 
+Local runs at the default 30 rooms have measured p99 between 327 and 476 ms on a Windows laptop, close to the 500 ms starting budget, so a busy machine can fail them; the Linux runs are the reference.
+
 The p99 budget starts at 500 ms (`P99_BUDGET_MS` in `tests/load/scenarios.spec.ts`). After the first three manual runs on the default inputs, replace it with the highest measured p99 plus a margin, and note the runs here.
