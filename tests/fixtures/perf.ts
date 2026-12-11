@@ -33,14 +33,19 @@ export interface PerfResult {
   /**
    * Records a short Chromium trace of the page now and writes it to test-results/traces. Only
    * after a budget fails: tracing adds work to the thread being measured, so it never runs
-   * during the measurement itself.
+   * during the measurement itself. The trace covers the seconds after the window, so it can miss
+   * an intermittent long task from the window: a quiet trace does not mean the failure was spurious.
    */
   saveTrace(): Promise<string>
 }
 
 async function metrics(cdp: CDPSession): Promise<{ task: number; at: number }> {
   const { metrics } = await cdp.send('Performance.getMetrics')
-  const value = (name: string) => metrics.find((m) => m.name === name)?.value ?? 0
+  const value = (name: string) => {
+    const metric = metrics.find((m) => m.name === name)
+    if (!metric) throw new Error(`Performance.getMetrics has no ${name} metric`)
+    return metric.value
+  }
   return { task: value('TaskDuration'), at: value('Timestamp') }
 }
 
