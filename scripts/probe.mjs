@@ -13,7 +13,6 @@
 
 const env = process.env
 const BASE = env.PROBE_URL ?? ''
-const ORIGIN = env.PROBE_ORIGIN || (BASE ? new URL(BASE).origin : '')
 const CODE = env.PROBE_CODE ?? ''
 const RETRIES = whole(env.PROBE_RETRIES, 1)
 const RETRY_DELAY_MS = whole(env.PROBE_RETRY_DELAY_MS, 60_000)
@@ -138,7 +137,11 @@ function connect(roomId) {
  * @returns {Promise<Msg>}
  */
 async function hello(client, name, extra) {
-  await client.opened
+  // Node's WebSocket waits up to 300 s for an unanswered upgrade; the step's own bound applies.
+  await Promise.race([
+    client.opened,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('open')), STEP_TIMEOUT_MS)),
+  ])
   client.send({
     t: 'hello',
     pv: [1, 1],
@@ -185,17 +188,23 @@ async function attempt() {
       if (res.status !== 201) throw new Error('status')
       /** @type {unknown} */
       const body = await res.json()
-      room = /** @type {{ roomId: string, claimToken: string }} */ (body)
+      const r = /** @type {{ roomId?: unknown, claimToken?: unknown }} */ (body)
+      if (typeof r.roomId !== 'string' || typeof r.claimToken !== 'string') throw new Error('body')
+      room = { roomId: r.roomId, claimToken: r.claimToken }
     })
-    const a = connect(room.roomId)
-    clients.push(a)
+    /** @type {Client} */
+    let a = /** @type {Client} */ (/** @type {unknown} */ (null))
     await step('hello_a', async () => {
+      a = connect(room.roomId)
+      clients.push(a)
       const welcomeA = await hello(a, 'probe-a', { claim: room.claimToken })
       if (welcomeA.host !== welcomeA.memberId) throw new Error('not host')
     })
-    const b = connect(room.roomId)
-    clients.push(b)
+    /** @type {Client} */
+    let b = /** @type {Client} */ (/** @type {unknown} */ (null))
     await step('hello_b', async () => {
+      b = connect(room.roomId)
+      clients.push(b)
       const welcomeB = await hello(b, 'probe-b', {})
       await a.next((m) => m.t === 'member' && m.op === 'join' && m.member?.id === welcomeB.memberId)
     })
@@ -228,8 +237,13 @@ async function attempt() {
   }
 }
 
+/** @type {string} */
+let ORIGIN = ''
+
 async function main() {
-  if (!BASE) {
+  try {
+    ORIGIN = env.PROBE_ORIGIN || new URL(BASE).origin
+  } catch {
     console.log('FAILED config')
     process.exit(2)
   }

@@ -11,7 +11,7 @@
    - secret `PROBE_CODE`: the same code as the Worker secret
 3. Run the workflow once by hand (Actions, Probe, Run workflow) and note its duration for the minutes estimate in hardening spec section 2.4.
 
-Until `PROBE_URL` is set the job is skipped and costs nothing.
+Until `PROBE_URL` is set the job is skipped and costs nothing. GitHub disables scheduled workflows after 60 days without repository activity; re-enable it on the Actions page if that happens.
 
 ## What happens on failure
 
