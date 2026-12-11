@@ -36,6 +36,11 @@ export function isSilent(
 }
 
 /** Whether a sweep is due: from the alarm at the full interval, inline from messages at half. */
-export function sweepDue(lastSweepAt: number, now: number, intervalMs: number, inline: boolean) {
+export function sweepDue(
+  lastSweepAt: number,
+  now: number,
+  intervalMs: number,
+  inline: boolean,
+): boolean {
   return now - lastSweepAt >= (inline ? intervalMs / 2 : intervalMs)
 }

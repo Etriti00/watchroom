@@ -51,6 +51,8 @@ export interface LogFields {
   sync?: string
   keys?: string[]
   count?: number
+  /** A count including items that `count` leaves out, for example sockets already closed. */
+  total?: number
   revision?: number
   lead?: number
   durationMs?: number
@@ -69,6 +71,7 @@ const ALLOWED = new Set<string>([
   'roomHash',
   'memberId',
   'code',
+  'total',
   'role',
   'kind',
   'reason',

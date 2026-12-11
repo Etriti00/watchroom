@@ -340,16 +340,27 @@ export class Room extends DurableObject<Env> {
     await this.onDisconnect(ws, 1006)
   }
 
-  private async onDisconnect(ws: WebSocket, code: number): Promise<void> {
+  /**
+   * Claims a socket's disconnect: marks its attachment gone so it stops counting as online, and
+   * returns it, or null if the disconnect was already handled. Call before closing the socket, so
+   * the mark is stored while the socket can still take it.
+   */
+  private markGone(ws: WebSocket): Attachment | null {
     const a = this.att(ws)
-    // A swept socket can still get a late close event: handle each disconnect once.
-    if (!a || a.gone) return
+    if (!a || a.gone) return null
     a.gone = true
     try {
       ws.serializeAttachment(a)
     } catch {
-      // Already closed: the in memory flag is enough for this invocation.
+      // Closed by the runtime already: it no longer lists the socket, so nothing counts it.
     }
+    return a
+  }
+
+  /** Handles a disconnect once; `claimed` is the attachment when the caller already claimed it. */
+  private async onDisconnect(ws: WebSocket, code: number, claimed?: Attachment): Promise<void> {
+    const a = claimed ?? this.markGone(ws)
+    if (!a) return
     const now = Date.now()
     this.log.info('ws.close', { connId: a.connId, code, durationMs: now - a.openedAt })
     this.metrics.emit({
@@ -817,7 +828,11 @@ export class Room extends DurableObject<Env> {
     if (!meta) return
     await this.retryStaleCalls()
     const now = Date.now()
-    this.log.info('alarm.run', { count: this.ctx.getWebSockets().length })
+    // count: live sockets; total: also closed ones the runtime still lists (ghosts).
+    this.log.info('alarm.run', {
+      count: this.liveSockets().length,
+      total: this.ctx.getWebSockets().length,
+    })
     if (sweepDue(this.lastSweepAt, now, this.sweepIntervalMs(), false)) await this.sweep(now)
     const sockets = this.liveSockets()
     for (const s of sockets) {
@@ -901,12 +916,20 @@ export class Room extends DurableObject<Env> {
     const deadline = this.deadPeerMs()
     for (const ws of this.liveSockets()) {
       const a = this.att(ws)
-      if (!a?.memberId || !isSilent(a.lastSeenAt, this.wokeAt, now, deadline)) continue
+      if (!a?.memberId) continue
+      if (a.lastSeenAt === undefined) {
+        // Stored before this rule existed: start its clock now, so it converges across wakes.
+        a.lastSeenAt = this.wokeAt
+        ws.serializeAttachment(a)
+      }
+      if (!isSilent(a.lastSeenAt, this.wokeAt, now, deadline)) continue
       const silentMs = now - (a.lastSeenAt ?? this.wokeAt)
       this.log.info('peer.silent_close', { connId: a.connId, durationMs: silentMs })
       this.metrics.emit({ event: 'peer_silent_close', double1: silentMs })
+      const claimed = this.markGone(ws)
+      if (!claimed) continue
       this.closeWs(ws, 1001, 'silent')
-      await this.onDisconnect(ws, 1001)
+      await this.onDisconnect(ws, 1001, claimed)
     }
   }
 
