@@ -7,7 +7,8 @@ import { PortSocket } from '../src/port-socket'
 import { Binding } from '../src/shared'
 import { SITE_MATCHES, mediaIdFor, siteForUrl, urlForMediaId } from '../src/sites'
 
-const VERSION = '0.1.0'
+// One version source: the manifest, which the build takes from package.json.
+const VERSION = browser.runtime.getManifest().version
 
 /**
  * Streaming site content script. Does nothing until the user has bound a room in the web app

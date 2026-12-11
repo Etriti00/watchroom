@@ -1,0 +1,186 @@
+name: Release extension
+
+# Builds, checks and publishes the extension zips (hardening 7.6, 17m). A tag ext-vX.Y.Z on main
+# publishes a GitHub release; a pull request touching the extension or this pipeline, or a manual
+# run, is a dry run that stops after verify and keeps the artifact.
+#
+# Untrusted values (the tag name) reach scripts only through env and are validated by
+# scripts/release-version.ts before use; nothing is interpolated with ${{ }} inside run blocks.
+# The tag ruleset restricting who may create ext-v* tags is the real control against a hostile
+# tag (hardening 8.2): for a tag push GitHub runs the workflow file from the tagged commit.
+on:
+  push:
+    tags: ['ext-v*']
+  pull_request:
+    paths:
+      - .github/workflows/release-extension.yml
+      - apps/extension/**
+      - packages/**
+      - scripts/check-extension.ts
+      - scripts/release-version.ts
+      - scripts/lib/extension-policy.ts
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-extension-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      IS_TAG: ${{ github.ref_type == 'tag' }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          # Caches written by main must not influence a release build.
+          package-manager-cache: false
+      # Before any install: a mistaken tag must never run dependency code.
+      - name: Validate the tag and that it is on main
+        if: env.IS_TAG == 'true'
+        run: |
+          node scripts/release-version.ts shape "$TAG" > /dev/null
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo '::error::the tagged commit is not on main'
+            exit 1
+          }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: pnpm install --frozen-lockfile
+      - name: Version
+        id: version
+        run: |
+          if [ "$IS_TAG" = true ]; then
+            version=$(node scripts/release-version.ts match "$TAG")
+          else
+            version=$(node -p "require('./apps/extension/package.json').version")
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build and zip the store variants
+        env:
+          APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+          GECKO_ID: ${{ vars.EXTENSION_GECKO_ID }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ -z "$APP_ORIGIN" ]; then
+            if [ "$IS_TAG" = true ]; then
+              echo '::error::set the repository variable APP_ORIGIN before releasing'
+              exit 1
+            fi
+            # A dry run without the variable uses a placeholder; nothing is published.
+            APP_ORIGIN=https://watchroom.example
+          fi
+          export WXT_APP_ORIGINS="$APP_ORIGIN" WXT_GECKO_ID="$GECKO_ID"
+          cd apps/extension
+          pnpm exec wxt zip
+          pnpm exec wxt zip -b firefox
+          # The zip must hold exactly the unpacked build.
+          mkdir "$RUNNER_TEMP/chrome-zip"
+          unzip -q ".output/watchroom-$VERSION-chrome.zip" -d "$RUNNER_TEMP/chrome-zip"
+          diff -r "$RUNNER_TEMP/chrome-zip" .output/chrome-mv3
+          # File level reproducibility: a second build must produce identical files.
+          mv .output/chrome-mv3 "$RUNNER_TEMP/chrome-first"
+          pnpm exec wxt build
+          (cd "$RUNNER_TEMP/chrome-first" && find . -type f -exec sha256sum {} + | sort -k2) > "$RUNNER_TEMP/first.sums"
+          (cd .output/chrome-mv3 && find . -type f -exec sha256sum {} + | sort -k2) > "$RUNNER_TEMP/second.sums"
+          if diff -q "$RUNNER_TEMP/first.sums" "$RUNNER_TEMP/second.sums" > /dev/null; then
+            echo 'Reproducible: two Chromium builds produced identical files.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Not reproducible: two Chromium builds differ:' >> "$GITHUB_STEP_SUMMARY"
+            diff "$RUNNER_TEMP/first.sums" "$RUNNER_TEMP/second.sums" >> "$GITHUB_STEP_SUMMARY" || true
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension-zips
+          path: |
+            apps/extension/.output/watchroom-${{ steps.version.outputs.version }}-chrome.zip
+            apps/extension/.output/watchroom-${{ steps.version.outputs.version }}-firefox.zip
+            apps/extension/.output/watchroom-${{ steps.version.outputs.version }}-sources.zip
+          if-no-files-found: error
+          retention-days: 30
+
+  verify:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      IS_TAG: ${{ github.ref_type == 'tag' }}
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      # The policy check uses only Node built ins, so it runs without installing anything, apart
+      # from the dependency code it checks, on the files that will actually be shipped.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-zips
+          path: ${{ runner.temp }}/zips
+      - name: Check the extracted zips against the release policy
+        env:
+          APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+        run: |
+          export WXT_APP_ORIGINS="${APP_ORIGIN:-https://watchroom.example}"
+          release=''
+          if [ "$IS_TAG" = true ]; then release=--release; fi
+          for browser in chrome firefox; do
+            dir="$RUNNER_TEMP/unpacked-$browser"
+            mkdir "$dir"
+            unzip -q "$RUNNER_TEMP/zips/watchroom-$VERSION-$browser.zip" -d "$dir"
+            node scripts/check-extension.ts extension "$dir" $release
+          done
+
+  publish:
+    needs: [build, verify]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.build.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    # No checkout, no install, no repository code.
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension-zips
+          path: ${{ runner.temp }}/zips
+      - name: Publish exactly the three expected files
+        run: |
+          cd "$RUNNER_TEMP/zips"
+          # VERSION came from the validated tag; the names are fixed, never globbed from the artifact.
+          case "$VERSION" in *[!0-9.]* | '') echo '::error::bad version'; exit 1 ;; esac
+          chrome="watchroom-$VERSION-chrome.zip"
+          firefox="watchroom-$VERSION-firefox.zip"
+          sources="watchroom-$VERSION-sources.zip"
+          found=$(find . -mindepth 1 | LC_ALL=C sort | tr '\n' ' ')
+          want=$(printf './%s\n' "$chrome" "$firefox" "$sources" | LC_ALL=C sort | tr '\n' ' ')
+          if [ "$found" != "$want" ]; then
+            echo '::error::the artifact must contain exactly the three release zips'
+            exit 1
+          fi
+          sha256sum -- "$chrome" "$firefox" "$sources" > SHA256SUMS
+          gh release create "$TAG" --title "Extension $VERSION" \
+            --notes 'Store zips, Firefox sources and SHA256SUMS.' \
+            -- "$chrome" "$firefox" "$sources" SHA256SUMS

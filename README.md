@@ -29,6 +29,14 @@ Before a release that touches the extension, run the manual checklist in [`docs/
 
 Store builds need the app's origin: `WXT_APP_ORIGINS=https://your.domain pnpm --filter @watchroom/extension build:store`. Without it the build refuses to run.
 
+## Extension release
+
+1. Set `version` in `apps/extension/package.json`, merge it to `main`.
+2. Tag that commit `ext-v<version>` and push the tag. `.github/workflows/release-extension.yml` checks that the tag has the right shape, is on `main` and matches the version, builds the Chrome and Firefox zips plus a sources zip, checks the extracted zips against the release policy, and publishes a GitHub release with `SHA256SUMS`.
+3. Repository variables: `APP_ORIGIN` (required for a release) and `EXTENSION_GECKO_ID` (the Firefox add-on id; the placeholder fails a release). Restrict who may create `ext-v*` tags with a tag ruleset.
+
+Pull requests that touch the extension run the same pipeline as a dry run, without publishing.
+
 ## Web build
 
 `pnpm build` writes the app's CSP from two exact origins and fails without them: `APP_ORIGIN=https://your.domain LIVEKIT_ORIGIN=https://your.livekit.host pnpm build`. Both must be bare `https` origins (no path or trailing slash). The E2E build alone sets `WEB_BUILD_TARGET=e2e`, which also allows `http` on loopback. `pnpm dev` needs neither. Known limit: with LiveKit Cloud, the client's fallback to other regional hosts after a failed connection is blocked by the exact origin, so a call that fails on the primary region does not fail over. The wildcard `wss://*.livekit.cloud` is deliberately not allowed, because every LiveKit customer shares that domain.

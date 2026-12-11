@@ -1,4 +1,12 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'wxt'
+// Placeholder until the store listing fixes the id; the release policy check rejects it.
+import { PLACEHOLDER_GECKO_ID } from '../../scripts/lib/extension-policy'
+
+// One version source: package.json. The release tag must equal it (scripts/release-version.ts).
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
+  version: string
+}
 
 // The extension asks for storage only. Content scripts run on the listed streaming sites and
 // on the Watchroom app origin; no cookies, no webRequest, no access to all sites.
@@ -17,11 +25,38 @@ export default defineConfig({
   manifest: {
     name: 'Watchroom',
     description: 'Watch Netflix, YouTube and more together, perfectly in sync.',
-    version: '0.1.0',
+    version: pkg.version,
     // ADR 0007: MAIN world content scripts and the APIs the adapters use need Chrome 116.
     minimum_chrome_version: '116',
     permissions: ['storage'],
     action: { default_title: 'Watchroom' },
-    browser_specific_settings: { gecko: { id: 'watchroom@watchroom.example' } },
+    browser_specific_settings: {
+      gecko: {
+        id: process.env.WXT_GECKO_ID || PLACEHOLDER_GECKO_ID,
+        // The extension collects and transmits no personal data (Firefox's required declaration).
+        data_collection_permissions: { required: ['none'] },
+      },
+    },
+  },
+  zip: {
+    // Fixed names: the release workflow names exactly these files (hardening 7.6).
+    artifactTemplate: 'watchroom-{{version}}-{{browser}}.zip',
+    sourcesTemplate: 'watchroom-{{version}}-sources.zip',
+    // Firefox reviewers rebuild from source, which needs the shared workspace packages too.
+    sourcesRoot: '../..',
+    includeSources: [
+      'apps/extension/**',
+      'packages/**',
+      'scripts/check-extension.ts',
+      'scripts/lib/**',
+      'package.json',
+      // Every workspace manifest, so the lockfile installs exactly from the sources zip.
+      'apps/*/package.json',
+      'workers/*/package.json',
+      'pnpm-lock.yaml',
+      'pnpm-workspace.yaml',
+      'tsconfig.base.json',
+      'tsconfig.json',
+    ],
   },
 })

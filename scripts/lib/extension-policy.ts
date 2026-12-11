@@ -24,7 +24,13 @@ export interface Manifest {
   content_security_policy?: unknown
   web_accessible_resources?: Array<{ matches?: string[]; use_dynamic_url?: boolean }>
   content_scripts?: ContentScript[]
+  browser_specific_settings?: {
+    gecko?: { id?: string; data_collection_permissions?: { required?: string[] } }
+  }
 }
+
+/** The gecko id the config falls back to; a release must replace it (hardening 17m). */
+export const PLACEHOLDER_GECKO_ID = 'watchroom@watchroom.example'
 
 export interface ManifestContext {
   /** `SITE_MATCHES` from apps/extension/src/sites.ts, the single source of supported hosts. */
@@ -37,6 +43,8 @@ export interface ManifestContext {
   mainWorldScript: string
   /** Scripts allowed to use all_frames or match_about_blank. Empty today. */
   allFramesScripts: string[]
+  /** A release build: the gecko id must be the real one, not the placeholder. */
+  release?: boolean
 }
 
 export const MIN_CHROME_VERSION = 116
@@ -104,6 +112,15 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
     errors.push(`minimum_chrome_version must be at least ${MIN_CHROME_VERSION}`)
   if (m.version !== ctx.packageVersion)
     errors.push(`version ${m.version} does not equal package.json ${ctx.packageVersion}`)
+
+  const gecko = m.browser_specific_settings?.gecko
+  if (gecko?.data_collection_permissions !== undefined) {
+    const required = gecko.data_collection_permissions.required ?? []
+    if (required.length !== 1 || required[0] !== 'none')
+      errors.push('gecko data_collection_permissions.required must be exactly ["none"]')
+  }
+  if (ctx.release && gecko && (!gecko.id || gecko.id === PLACEHOLDER_GECKO_ID))
+    errors.push('gecko id is the placeholder; set WXT_GECKO_ID for a release build')
   return errors
 }
 

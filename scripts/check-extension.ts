@@ -73,6 +73,7 @@ function checkExtension(dir: string): string[] {
       packageVersion: pkg.version,
       mainWorldScript: 'content-scripts/netflix-main.js',
       allFramesScripts: [],
+      release,
     }).map((e) => `manifest: ${e}`),
   )
   const files = jsFiles(dir)
@@ -120,9 +121,11 @@ function checkWeb(dir: string): string[] {
   return budgetErrors
 }
 
-const [mode, dirArg] = process.argv.slice(2)
+const [mode, dirArg, flag] = process.argv.slice(2)
+// `--release`: the stricter checks that apply only to what is published (a real gecko id).
+const release = flag === '--release'
 if ((mode !== 'extension' && mode !== 'web') || !dirArg) {
-  console.error('usage: node scripts/check-extension.ts <extension|web> <build dir>')
+  console.error('usage: node scripts/check-extension.ts <extension|web> <build dir> [--release]')
   process.exit(2)
 }
 const dir = join(process.cwd(), dirArg)
