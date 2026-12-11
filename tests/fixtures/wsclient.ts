@@ -20,8 +20,14 @@ export class TestClient {
   closed: { code: number } | null = null
   private waiters: Array<() => void> = []
 
-  constructor(roomId: string, origin = ORIGIN, headers: Record<string, string> = {}) {
-    const url = `${API.replace('http', 'ws')}/v1/rooms/${roomId}/ws`
+  constructor(
+    roomId: string,
+    origin = ORIGIN,
+    headers: Record<string, string> = {},
+    /** Base URL of the server, for example a ChaosProxy's `url`. */
+    base = API,
+  ) {
+    const url = `${base.replace('http', 'ws')}/v1/rooms/${roomId}/ws`
     // Node's WebSocket (undici) accepts headers as a non standard option.
     this.ws = new WebSocket(url, { headers: { ...headers, origin } } as unknown as string[])
     this.ws.addEventListener('message', (e) => {
