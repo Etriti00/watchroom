@@ -80,6 +80,7 @@ export const m = {
   cancel: 'Cancel',
   roomHeading: 'Watch party',
   callUnavailable: 'Voice and video are unavailable. Chat and playback still work.',
+  somethingWrong: 'Something went wrong. Try again.',
   mediaDenied:
     'Your browser blocked the camera or microphone. Allow it from the address bar, then try again.',
   fullscreen: 'Fullscreen (F)',

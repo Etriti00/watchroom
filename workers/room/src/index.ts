@@ -166,8 +166,10 @@ app.post('/v1/rooms', async (c) => {
     res.headers.set('Retry-After', String(Math.ceil(limited.retryAfterMs() / 1000)))
     return res
   }
-  const body = await readBoundedText(c.req.raw, 2048)
-  if (body === null) return problem(413, 'Request too large', rid)
+  const read = await readBoundedText(c.req.raw, 2048)
+  if (!read.ok && read.reason === 'aborted') return problem(400, 'Request body incomplete', rid)
+  if (!read.ok) return problem(413, 'Request too large', rid)
+  const body = read.text
   let parsed
   try {
     parsed = CreateRoomRequest.safeParse(body ? JSON.parse(body) : {})

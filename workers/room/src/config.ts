@@ -55,7 +55,7 @@ export function testOverride(env: ConfigEnv, name: TestOverride, fallback: numbe
  * Test only fault injection, honoured only in local: `FAULT_INJECT=<point>:<message>` makes the
  * named point throw an Error with that message, to prove errors are answered and logged safely.
  */
-export function injectFault(env: ConfigEnv, point: 'route' | 'message'): void {
+export function injectFault(env: ConfigEnv, point: 'route' | 'message' | 'hello'): void {
   if (!isLocal(env)) return
   const [at, ...msg] = (env.FAULT_INJECT ?? '').split(':')
   if (at === point) throw new Error(msg.join(':') || 'injected fault')

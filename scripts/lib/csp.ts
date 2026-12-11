@@ -6,6 +6,12 @@
 export type CspTarget = 'production' | 'e2e'
 
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]'])
+/**
+ * Scheme, a DNS name or bracketed IPv6 address, optional port. The URL standard allows `;`, `,`,
+ * `$` and quotes in a host, which would end or extend a CSP directive, so the parse alone is not
+ * enough (security review of #25).
+ */
+const ORIGIN_SHAPE = /^https?:\/\/([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:[0-9]{1,5})?$/
 
 export function exactOrigin(name: string, value: string | undefined, target: CspTarget): string {
   let url: URL
@@ -14,7 +20,9 @@ export function exactOrigin(name: string, value: string | undefined, target: Csp
   } catch {
     throw new Error(`${name} must be an origin such as https://watch.example`)
   }
-  if (url.origin !== value) throw new Error(`${name} must be an exact origin, without a path`)
+  if (url.origin !== value || !ORIGIN_SHAPE.test(value)) {
+    throw new Error(`${name} must be an exact origin, without a path`)
+  }
   const local = target === 'e2e' && url.protocol === 'http:' && LOOPBACK.has(url.hostname)
   if (url.protocol !== 'https:' && !local) {
     throw new Error(`${name} must use https (http only for the e2e build on loopback)`)
@@ -40,5 +48,7 @@ export function renderHeaders(
   const livekit = exactOrigin('LIVEKIT_ORIGIN', env.LIVEKIT_ORIGIN, target)
   if (!template.includes('__CONNECT_SRC__'))
     throw new Error('headers template lacks __CONNECT_SRC__')
-  return template.replace('__CONNECT_SRC__', connectSrc(app, livekit))
+  // A replacer function, so `$` sequences in a value are never read as replacement patterns.
+  const src = connectSrc(app, livekit)
+  return template.replace('__CONNECT_SRC__', () => src)
 }

@@ -31,7 +31,7 @@ Store builds need the app's origin: `WXT_APP_ORIGINS=https://your.domain pnpm --
 
 ## Web build
 
-`pnpm build` writes the app's CSP from two exact origins and fails without them: `APP_ORIGIN=https://your.domain LIVEKIT_ORIGIN=https://your.livekit.host pnpm build`. Both must be bare `https` origins (no path or trailing slash). The E2E build alone sets `WEB_BUILD_TARGET=e2e`, which also allows `http` on loopback. `pnpm dev` needs neither.
+`pnpm build` writes the app's CSP from two exact origins and fails without them: `APP_ORIGIN=https://your.domain LIVEKIT_ORIGIN=https://your.livekit.host pnpm build`. Both must be bare `https` origins (no path or trailing slash). The E2E build alone sets `WEB_BUILD_TARGET=e2e`, which also allows `http` on loopback. `pnpm dev` needs neither. Known limit: with LiveKit Cloud, the client's fallback to other regional hosts after a failed connection is blocked by the exact origin, so a call that fails on the primary region does not fail over. The wildcard `wss://*.livekit.cloud` is deliberately not allowed, because every LiveKit customer shares that domain.
 
 ## Checks
 

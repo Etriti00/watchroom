@@ -189,6 +189,8 @@ export const ErrorCode = z.enum([
   'too_large',
   'unsupported_version',
   'unavailable',
+  // An unexpected server failure while handling one message; the socket stays open (F4).
+  'internal',
 ])
 
 export const ServerMessage = z.discriminatedUnion('t', [

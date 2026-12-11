@@ -10,7 +10,9 @@ describe('exactOrigin (F11)', () => {
   it.each([
     ['empty', ''],
     ['stray space', 'https://watch.example '],
-    ['semicolon', 'https://watch.example;script-src *'],
+    ['semicolon', 'https://watch.example;worker-src'],
+    ['comma', 'https://a,b'],
+    ['dollar and quote', "https://a$'b"],
     ['newline', 'https://watch.example\nX-Evil: 1'],
     ['path', 'https://watch.example/app'],
     ['trailing slash', 'https://watch.example/'],

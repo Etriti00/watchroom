@@ -67,23 +67,21 @@ test('J12: the host reconnects ten times while four sources keep the pending slo
   await flood(SLOW_HELLO_MS)
   expect(newcomer.ws.readyState).not.toBe(WebSocket.OPEN)
 
-  {
-    let token = hw.token!
-    for (let i = 0; i < 10; i++) {
-      proxy.severAll('rst')
-      // A returning member presents its pass when the socket opens, so the flood cannot push it
-      // out however long its hello takes.
-      const again = socket(roomId, 'host', proxy.url, wsProtocols(await memberPass(token)))
-      await again.open()
-      const openedBefore = opened
-      await flood(SLOW_HELLO_MS)
-      // The flood really ran during this socket's pending window: more than the room limit.
-      expect(opened - openedBefore).toBeGreaterThan(8)
-      const w = await again.hello('Host', { token })
-      expect(w.memberId).toBe(hw.memberId)
-      expect(w.host).toBe(hw.memberId)
-      token = w.token ?? token
-    }
+  let token = hw.token!
+  for (let i = 0; i < 10; i++) {
+    proxy.severAll('rst')
+    // A returning member presents its pass when the socket opens, so the flood cannot push it
+    // out however long its hello takes.
+    const again = socket(roomId, 'host', proxy.url, wsProtocols(await memberPass(token)))
+    await again.open()
+    const openedBefore = opened
+    await flood(SLOW_HELLO_MS)
+    // The flood really ran during this socket's pending window: more than the room limit.
+    expect(opened - openedBefore).toBeGreaterThan(8)
+    const w = await again.hello('Host', { token })
+    expect(w.memberId).toBe(hw.memberId)
+    expect(w.host).toBe(hw.memberId)
+    token = w.token ?? token
   }
   // The attack was real: attacker sockets were evicted throughout.
   const roomHash = workerLogLines().find((l) => l.requestId === requestId)?.roomHash
