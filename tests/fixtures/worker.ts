@@ -8,22 +8,42 @@ import { expect } from '@playwright/test'
 const ROOM_DIR = join(import.meta.dirname, '..', '..', 'workers', 'room')
 const WRANGLER = join(ROOM_DIR, 'node_modules', 'wrangler', 'bin', 'wrangler.js')
 
-async function freePort(): Promise<number> {
-  const server = net.createServer()
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const { port } = server.address() as net.AddressInfo
-  await new Promise<void>((resolve) => server.close(() => resolve()))
-  return port
+/** Distinct free ports: all listeners stay open until every port is read. */
+async function freePorts(n: number): Promise<number[]> {
+  const servers = Array.from({ length: n }, () => net.createServer())
+  await Promise.all(
+    servers.map((s) => new Promise<void>((resolve) => s.listen(0, '127.0.0.1', resolve))),
+  )
+  const ports = servers.map((s) => (s.address() as net.AddressInfo).port)
+  await Promise.all(servers.map((s) => new Promise<void>((resolve) => s.close(() => resolve()))))
+  return ports
 }
 
-/** Ends a process and everything it started (wrangler runs the runtime as a child process). */
+/** Kills a process and everything it started (wrangler runs the runtime as a child process). */
 function killTree(child: ChildProcess): void {
-  if (child.pid === undefined || child.exitCode !== null) return
+  if (child.pid === undefined) return
   if (process.platform === 'win32') {
+    // Synchronous; a tree that is already gone is not an error worth reporting.
     spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], { stdio: 'ignore' })
-  } else {
-    process.kill(-child.pid, 'SIGKILL')
+    return
   }
+  // The whole process group, even if wrangler itself already exited and the runtime did not.
+  try {
+    process.kill(-child.pid, 'SIGKILL')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
+  }
+}
+
+async function portRefuses(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1')
+    socket.once('connect', () => {
+      socket.destroy()
+      resolve(false)
+    })
+    socket.once('error', () => resolve(true))
+  })
 }
 
 /**
@@ -33,7 +53,8 @@ function killTree(child: ChildProcess): void {
  */
 export class ManagedWorker {
   private child: ChildProcess | null = null
-  private output = ''
+  /** Output of each start, kept apart so a killed process's last lines cannot interleave. */
+  private readonly outputs: string[] = []
   private readonly persistDir = mkdtempSync(join(tmpdir(), 'watchroom-worker-'))
   private port = 0
   private inspectorPort = 0
@@ -43,22 +64,27 @@ export class ManagedWorker {
     this.vars = vars
   }
 
+  /** Starts a worker; on failure it is disposed before the error is rethrown, so nothing leaks. */
   static async start(vars: Record<string, string>): Promise<ManagedWorker> {
     const w = new ManagedWorker(vars)
-    w.port = await freePort()
-    w.inspectorPort = await freePort()
-    await w.spawn()
-    return w
+    try {
+      ;[w.port, w.inspectorPort] = (await freePorts(2)) as [number, number]
+      await w.spawn()
+      return w
+    } catch (err) {
+      await w.dispose()
+      throw err
+    }
   }
 
   get url(): string {
     return `http://127.0.0.1:${this.port}`
   }
 
-  /** JSON log lines written since the worker was first started, across restarts. */
+  /** JSON log lines from every start of this worker, in order. */
   lines(): Array<Record<string, unknown>> {
     const out: Array<Record<string, unknown>> = []
-    for (const raw of this.output.split('\n')) {
+    for (const raw of this.outputs.join('\n').split('\n')) {
       const start = raw.indexOf('{"ts"')
       if (start < 0) continue
       try {
@@ -71,18 +97,34 @@ export class ManagedWorker {
   }
 
   async restart(): Promise<void> {
-    this.stop()
+    await this.stop()
     await this.spawn()
   }
 
-  stop(): void {
-    if (this.child) killTree(this.child)
+  /** Kills the worker and resolves once the process has exited and its port is free again. */
+  async stop(): Promise<void> {
+    const child = this.child
     this.child = null
+    if (!child) return
+    const exited =
+      child.exitCode !== null || child.signalCode !== null
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => child.once('exit', () => resolve()))
+    killTree(child)
+    await exited
+    if (this.port) {
+      await expect
+        .poll(() => portRefuses(this.port), {
+          timeout: 15_000,
+          message: 'old worker released its port',
+        })
+        .toBe(true)
+    }
   }
 
   /** Stops the worker and deletes its storage. */
-  dispose(): void {
-    this.stop()
+  async dispose(): Promise<void> {
+    await this.stop()
     // The runtime can hold files open for a moment after it is killed (Windows), so retry.
     rmSync(this.persistDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   }
@@ -113,15 +155,17 @@ export class ManagedWorker {
       // Its own process group on POSIX, so the whole tree can be killed.
       detached: process.platform !== 'win32',
     })
+    const index = this.outputs.push('') - 1
     for (const stream of [child.stdout, child.stderr]) {
-      stream.on('data', (chunk: Buffer) => (this.output += chunk.toString()))
+      stream.on('data', (chunk: Buffer) => (this.outputs[index] += chunk.toString()))
     }
     this.child = child
     await expect
       .poll(
         async () => {
-          if (child.exitCode !== null)
-            throw new Error(`wrangler exited:\n${this.output.slice(-2000)}`)
+          if (child.exitCode !== null) {
+            throw new Error(`wrangler exited:\n${this.outputs[index]!.slice(-2000)}`)
+          }
           return fetch(`${this.url}/health/live`).then(
             (r) => r.status,
             () => 0,

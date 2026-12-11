@@ -14,6 +14,9 @@ const LOCAL = {
   RATE_LIMIT_SCALE: '100',
 }
 
+/** Silence long enough for an idle room to hibernate locally, with margin over 6 to 12 s. */
+const HIBERNATION_IDLE_MS = 20_000
+
 const media = {
   mediaId: 'url:0123456789abcdef',
   title: 'Restart clip',
@@ -22,9 +25,12 @@ const media = {
 
 const workers: ManagedWorker[] = []
 const clients: TestClient[] = []
-test.afterEach(() => {
+test.afterEach(async () => {
   for (const c of clients.splice(0)) c.close()
-  for (const w of workers.splice(0)) w.dispose()
+  // Dispose every worker even if one fails, then report the first failure.
+  const errors: unknown[] = []
+  for (const w of workers.splice(0)) await w.dispose().catch((err: unknown) => errors.push(err))
+  if (errors.length) throw errors[0]
 })
 
 async function managed(vars: Record<string, string>) {
@@ -68,7 +74,8 @@ test('J3: after the whole worker is killed and restarted, every client resumes w
   await host.next('chat', (c) => c.msg.text === 'before the crash')
 
   // Kill the whole process tree without warning; both sockets drop.
-  w.stop()
+  const wakesBefore = w.lines().filter((l) => l.event === 'do.wake').length
+  await w.stop()
   await host.waitClose(15_000)
   await guest.waitClose(15_000)
   await w.restart()
@@ -87,8 +94,8 @@ test('J3: after the whole worker is killed and restarted, every client resumes w
   })
   expect(g2.chat.map((m) => m.text)).toContain('before the crash')
   expect(g2.members.map((m) => m.id)).toEqual(expect.arrayContaining([hw.memberId, gw.memberId]))
-  // The room object really started again from storage.
-  expect(w.lines().filter((l) => l.event === 'do.wake').length).toBeGreaterThanOrEqual(2)
+  // The room object really started again, from storage, after the restart.
+  expect(w.lines().filter((l) => l.event === 'do.wake').length).toBeGreaterThan(wakesBefore)
 })
 
 test('an idle expiry alarm still fires after a restart', async () => {
@@ -97,12 +104,18 @@ test('an idle expiry alarm still fires after a restart', async () => {
   const { roomId, claimToken } = await createRoom(w.url)
   const host = client(roomId, w.url)
   await host.hello('Host', { claim: claimToken })
-  // The last member leaves: the room arms its idle expiry alarm, then the worker dies.
+  // The last member leaves and the room arms its idle expiry alarm. Wait until the disconnect
+  // was handled and the room shows nobody online, so the alarm was stored before the crash.
   host.close()
   await host.waitClose()
+  await expect.poll(() => w.lines().some((l) => l.event === 'ws.close')).toBe(true)
+  const info = await fetch(`${w.url}/v1/rooms/${roomId}`)
+  expect(info.status).toBe(200)
+  expect(await info.json()).toMatchObject({ memberCount: 0 })
   await w.restart()
+  // Well before the 60 s sweep alarm, which would also end the room: this must be the idle alarm.
   await expect
-    .poll(async () => (await fetch(`${w.url}/v1/rooms/${roomId}`)).status, { timeout: 60_000 })
+    .poll(async () => (await fetch(`${w.url}/v1/rooms/${roomId}`)).status, { timeout: 30_000 })
     .toBe(404)
   expect(w.lines().some((l) => l.event === 'room.expired')).toBe(true)
 })
@@ -122,6 +135,26 @@ test('J11: a production worker without its secrets refuses to create rooms and i
   await expect
     .poll(() => w.lines().find((l) => l.event === 'ready.unavailable')?.settings)
     .toEqual(expect.arrayContaining(['CREATE_CODE', 'LOG_SALT', 'HOST_GRACE_MS']))
+})
+
+test('J11: a test only override has no effect outside local', async () => {
+  test.setTimeout(120_000)
+  // Valid secrets, plus RATE_LIMIT_SCALE 100, which would allow 2,000 lookups in a burst.
+  const w = await managed({
+    ENVIRONMENT: 'production',
+    CREATE_CODE: 'a-creation-code-of-32-characters',
+    LOG_SALT: LOG_SALT,
+    APP_ORIGINS: ORIGIN,
+    RATE_LIMIT_SCALE: '100',
+  })
+  // The party lookup allows a burst of 20 per address by default. With the override ignored,
+  // 30 lookups in a row must be rate limited.
+  const statuses: number[] = []
+  for (let i = 0; i < 30; i++) {
+    statuses.push((await fetch(`${w.url}/v1/rooms/${'x'.repeat(22)}`)).status)
+  }
+  expect(statuses).toContain(429)
+  expect(statuses.indexOf(429)).toBeLessThanOrEqual(20)
 })
 
 test('J4: an idle room hibernates and wakes on the next message with its state intact', async () => {
@@ -145,10 +178,7 @@ test('J4: an idle room hibernates and wakes on the next message with its state i
 
   // Stay silent past the local hibernation idle time (6 to 12 s, measured in 17j1). The idle
   // period is the subject of this journey, not a wait for something to happen.
-  const idleSince = Date.now()
-  await expect
-    .poll(() => Date.now() - idleSince, { timeout: 30_000, intervals: [1000] })
-    .toBeGreaterThan(16_000)
+  await new Promise((resolve) => setTimeout(resolve, HIBERNATION_IDLE_MS))
   host.send({ t: 'ping', i: 1, c: Date.now() })
   await host.next('pong', () => true)
   await expect.poll(wakes).toBeGreaterThan(before)
