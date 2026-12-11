@@ -138,10 +138,19 @@ function connect(roomId) {
  */
 async function hello(client, name, extra) {
   // Node's WebSocket waits up to 300 s for an unanswered upgrade; the step's own bound applies.
-  await Promise.race([
-    client.opened,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('open')), STEP_TIMEOUT_MS)),
-  ])
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer
+  try {
+    await Promise.race([
+      client.opened,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('open')), STEP_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    // A pending timer would keep the process alive for the rest of the bound.
+    clearTimeout(timer)
+  }
   client.send({
     t: 'hello',
     pv: [1, 1],
