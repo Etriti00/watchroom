@@ -32,8 +32,9 @@ export class ChaosProxy {
   }
 
   /** Starts a proxy on a free local port in front of the test Worker. */
-  static async start(opts: { refuseAfter?: number } = {}): Promise<ChaosProxy> {
-    const target = new URL(API)
+  /** `target` is the server to forward to: the shared test server unless a test owns another. */
+  static async start(opts: { refuseAfter?: number; target?: string } = {}): Promise<ChaosProxy> {
+    const target = new URL(opts.target ?? API)
     let proxy: ChaosProxy | null = null
     // Half open, so a FIN from one side is forwarded as a FIN, not turned into a full close.
     const server = net.createServer({ allowHalfOpen: true }, (client) =>

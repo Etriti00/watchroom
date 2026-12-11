@@ -46,7 +46,10 @@ class VirtualMember {
   }
 
   connect(): TestClient {
-    const c = new TestClient(this.room.roomId, ORIGIN, {}, this.room.base)
+    // Each member is its own source network, as real guests are, so the pending socket limits
+    // per source (hardening F2) do not treat a whole fleet as one address.
+    const source = { 'x-test-source': `${this.room.roomId}:${this.name}` }
+    const c = new TestClient(this.room.roomId, ORIGIN, source, this.room.base)
     let opened = false
     c.ws.addEventListener('open', () => (opened = true))
     c.onMessage = (m, at) => this.receive(m, at)

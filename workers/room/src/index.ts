@@ -1,6 +1,7 @@
 import { Hono } from 'hono'
 import { CreateRoomRequest, RoomId, type CreateRoomResponse } from '@watchroom/protocol'
-import { creationGate, logSalt, readinessProblems, testOverride } from './config.js'
+import { creationGate, isLocal, logSalt, readinessProblems, testOverride } from './config.js'
+import { hashSourceKey, requestSource } from './ipkey.js'
 import { createLogger, roomHash } from './logger.js'
 import { createMetrics, routeTemplate, statusClass } from './metrics.js'
 import { Room, type Env } from './room.js'
@@ -24,6 +25,18 @@ const app = new Hono<{ Bindings: WorkerEnv; Variables: { requestId: string } }>(
 
 // Approximate per isolate IP limiter. The creation code is the real gate while private.
 const ipBuckets = new Map<string, Bucket>()
+/**
+ * The source every per address limit counts by: the client address with IPv6 reduced to its /64
+ * (hardening F7). Locally tests may name a source with x-test-source; elsewhere it is ignored.
+ */
+function sourceOf(c: { req: { header(name: string): string | undefined }; env: Env }): string {
+  return requestSource(
+    c.req.header('cf-connecting-ip'),
+    c.req.header('x-test-source'),
+    isLocal(c.env),
+  )
+}
+
 function ipAllowed(
   ip: string,
   key: string,
@@ -118,7 +131,7 @@ async function checkReady(env: WorkerEnv, requestId: string): Promise<boolean> {
 }
 
 app.get('/health/ready', async (c) => {
-  const ip = c.req.header('cf-connecting-ip') ?? 'local'
+  const ip = sourceOf(c)
   const limited = ipAllowed(ip, 'info', 60, 20, rateScale(c.env))
   if (limited) {
     const res = problem(429, 'Too many requests', c.get('requestId'))
@@ -138,7 +151,7 @@ app.get('/health/ready', async (c) => {
 
 app.post('/v1/rooms', async (c) => {
   const rid = c.get('requestId')
-  const ip = c.req.header('cf-connecting-ip') ?? 'local'
+  const ip = sourceOf(c)
   const limited = ipAllowed(ip, 'create', 10, 3, rateScale(c.env))
   if (limited) {
     const res = problem(429, 'Too many rooms', rid, 'Wait a moment before starting another party.')
@@ -179,7 +192,7 @@ app.post('/v1/rooms', async (c) => {
 
 app.get('/v1/rooms/:id', async (c) => {
   const rid = c.get('requestId')
-  const ip = c.req.header('cf-connecting-ip') ?? 'local'
+  const ip = sourceOf(c)
   if (ipAllowed(ip, 'info', 60, 20, rateScale(c.env))) return problem(429, 'Too many requests', rid)
   const id = c.req.param('id')
   if (!RoomId.safeParse(id).success) return problem(404, 'Party not found', rid)
@@ -200,7 +213,7 @@ app.get('/v1/rooms/:id/ws', async (c) => {
     log.warn('ws.origin_rejected', { requestId: rid })
     return problem(403, 'Origin not allowed', rid)
   }
-  const ip = c.req.header('cf-connecting-ip') ?? 'local'
+  const ip = sourceOf(c)
   if (ipAllowed(ip, 'ws', 30, 15, rateScale(c.env)))
     return problem(429, 'Too many connections', rid)
   const id = c.req.param('id')
@@ -208,6 +221,10 @@ app.get('/v1/rooms/:id/ws', async (c) => {
   // The Durable Object logs ws.open with this id; any client supplied value was validated above.
   const forwarded = new Request(c.req.raw)
   forwarded.headers.set('x-request-id', rid)
+  // The room counts pending sockets per source by this hash, which replaces any client value;
+  // the test source header has done its job here and goes no further.
+  forwarded.headers.set('x-source-key', await hashSourceKey(ip, logSalt(c.env) ?? 'local'))
+  forwarded.headers.delete('x-test-source')
   const res = await c.env.ROOM.get(c.env.ROOM.idFromName(id)).fetch(forwarded)
   if (res.status === 404)
     createMetrics(c.env).emit({ event: 'room_info_miss', blob2: 'ws', double1: 1 })

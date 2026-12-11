@@ -28,6 +28,10 @@ export type Reason =
   | 'full'
   | 'hello_required'
   | 'hello_timeout'
+  | 'too_many'
+  // ws.evicted
+  | 'pending_evicted'
+  | 'silent_replaced'
   // host.changed, wait.end
   | 'transfer'
   | 'left'

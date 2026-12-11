@@ -29,10 +29,15 @@ export class TestClient {
     headers: Record<string, string> = {},
     /** Base URL of the server, for example a ChaosProxy's `url`. */
     base = API,
+    /** WebSocket subprotocols to offer, for example `wsProtocols(pass)`. */
+    protocols: string[] = [],
   ) {
     const url = `${base.replace('http', 'ws')}/v1/rooms/${roomId}/ws`
     // Node's WebSocket (undici) accepts headers as a non standard option.
-    this.ws = new WebSocket(url, { headers: { ...headers, origin } } as unknown as string[])
+    this.ws = new WebSocket(url, {
+      headers: { ...headers, origin },
+      protocols,
+    } as unknown as string[])
     this.ws.addEventListener('message', (e) => {
       const msg = JSON.parse(String(e.data)) as ServerMessage
       this.onMessage?.(msg, performance.now())

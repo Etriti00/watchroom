@@ -1,6 +1,7 @@
 import { RoomClient, bindPlayer } from '@watchroom/client'
 import type { MediaSource } from '@watchroom/protocol'
 import { SiteAdapter, waitForVideo } from '../src/adapters'
+import { endedStatus } from '../src/messages'
 import { Overlay } from '../src/overlay'
 import { PortSocket } from '../src/port-socket'
 import { Binding } from '../src/shared'
@@ -101,7 +102,7 @@ export default defineContentScript({
         role: 'player',
         version: VERSION,
         token: binding.token,
-        createSocket: () => new PortSocket(binding.roomId),
+        createSocket: (_url, protocols) => new PortSocket(binding.roomId, protocols),
       })
       client = c
       let adapter = new SiteAdapter(site, video)
@@ -149,7 +150,7 @@ export default defineContentScript({
         const snap = c.getSnapshot()
         ov.setMembers(snap.members)
         ov.setChat(snap.chat, snap.me)
-        if (snap.phase === 'ended') ov.setStatus('Party ended', true)
+        if (snap.phase === 'ended') ov.setStatus(endedStatus[snap.endReason ?? 'not_found'], true)
         else if (snap.phase === 'reconnecting') ov.setStatus('Reconnecting', true)
         else if (bound) {
           const d = Math.abs(bound.session.driftMs)

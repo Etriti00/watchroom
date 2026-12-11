@@ -270,6 +270,15 @@ function LiveRoom({
     if (snap.endReason === 'invalid_token') {
       return <Ended reason="invalid_token" onRetry={() => window.location.reload()} />
     }
+    if (snap.endReason === 'too_many_connections') {
+      return (
+        <Ended
+          reason="too_many_connections"
+          onRetry={() => window.location.reload()}
+          retryLabel={m.reload}
+        />
+      )
+    }
     return <Ended reason={snap.endReason ?? 'not_found'} />
   }
 
@@ -601,26 +610,35 @@ function Banner({ children, tone }: { children: React.ReactNode; tone: 'warning'
   )
 }
 
-function Ended({ reason, onRetry }: { reason: keyof typeof m.ended; onRetry?: () => void }) {
+function Ended({
+  reason,
+  onRetry,
+  retryLabel = m.joinAgain,
+}: {
+  reason: keyof typeof m.ended
+  onRetry?: () => void
+  retryLabel?: string
+}) {
+  // With a way back in, that is the primary action; starting over is the quieter alternative.
+  const primary =
+    'inline-flex h-12 items-center rounded-full px-6 font-semibold text-accent-fg brand-gradient'
+  const secondary =
+    'inline-flex h-12 items-center rounded-full bg-surface-2 px-6 font-semibold hover:bg-surface-3'
   return (
     <Centered>
       <div className="animate-pop max-w-sm text-center">
         <Logo />
         <h1 className="mt-6 text-2xl font-semibold">{m.ended[reason]}</h1>
-        <Link
-          to="/"
-          className="mt-6 inline-flex h-12 items-center rounded-full px-6 font-semibold text-accent-fg brand-gradient"
-        >
-          {m.startNew}
-        </Link>
-        {onRetry && (
-          <button
-            onClick={onRetry}
-            className="mt-3 ml-3 inline-flex h-12 items-center rounded-full bg-surface-2 px-6 font-semibold hover:bg-surface-3"
-          >
-            {m.joinAgain}
-          </button>
-        )}
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {onRetry && (
+            <button onClick={onRetry} className={primary}>
+              {retryLabel}
+            </button>
+          )}
+          <Link to="/" className={onRetry ? secondary : primary}>
+            {m.startNew}
+          </Link>
+        </div>
       </div>
     </Centered>
   )

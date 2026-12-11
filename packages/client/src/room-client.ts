@@ -1,7 +1,9 @@
 import {
   PROTOCOL_VERSION,
   TERMINAL_CLOSE_CODES,
+  memberPass,
   parseServerFrame,
+  wsProtocols,
   type ChatMessage,
   type ClientMessageInput,
   type Member,
@@ -26,7 +28,8 @@ export interface SocketLike {
 }
 
 export type Phase = 'connecting' | 'syncing' | 'live' | 'reconnecting' | 'ended'
-export type EndReason = 'kicked' | 'not_found' | 'locked' | 'full' | 'invalid_token' | 'outdated'
+export type EndReason =
+  'kicked' | 'not_found' | 'locked' | 'full' | 'invalid_token' | 'outdated' | 'too_many_connections'
 
 export interface RoomSnapshot {
   phase: Phase
@@ -49,7 +52,8 @@ export interface RoomClientOptions {
   version: string
   token?: string | undefined
   claim?: string | undefined
-  createSocket?: (url: string) => SocketLike
+  /** `protocols` are the WebSocket subprotocols to offer, including the member pass (F2). */
+  createSocket?: (url: string, protocols: string[]) => SocketLike
   onToken?: (token: string) => void
 }
 
@@ -98,6 +102,18 @@ export class RoomClient {
   private stopped = false
   private token: string | undefined
   private claim: string | undefined
+  /** The member pass for `passToken`, computed before a connection that presents a token. */
+  private pass: string | undefined
+  private passToken: string | undefined
+  private opening = false
+  /** Whether the current socket offered a pass, and whether it opened. */
+  private offeredPass = false
+  private opened = false
+  /**
+   * Set when a socket that offered a pass failed before opening: a server older than the pass
+   * fails that handshake, so the next attempt goes without one (a rollback must not lock out).
+   */
+  private skipPass = false
 
   constructor(private readonly opts: RoomClientOptions) {
     this.token = opts.token
@@ -146,11 +162,37 @@ export class RoomClient {
 
   connect(): void {
     this.stopped = false
+    const token = this.token
+    if (token === undefined || this.passToken === token) {
+      this.open()
+      return
+    }
+    // Hashing the token is asynchronous; a returning member connects as soon as it is ready. If
+    // hashing fails, the member connects without a pass, as an older client would.
+    if (this.opening) return
+    this.opening = true
+    const ready = (pass: string | undefined) => {
+      this.opening = false
+      this.pass = pass
+      this.passToken = token
+      if (!this.stopped && this.ws === null) this.open()
+    }
+    memberPass(token).then(ready, () => ready(undefined))
+  }
+
+  private open(): void {
     const create =
-      this.opts.createSocket ?? ((u: string) => new WebSocket(u) as unknown as SocketLike)
-    const ws = create(this.opts.url)
+      this.opts.createSocket ??
+      ((u: string, p: string[]) => new WebSocket(u, p) as unknown as SocketLike)
+    const pass = this.passToken === this.token && !this.skipPass ? this.pass : undefined
+    this.skipPass = false
+    const protocols = wsProtocols(pass)
+    this.offeredPass = protocols.length > 0
+    this.opened = false
+    const ws = create(this.opts.url, protocols)
     this.ws = ws
     ws.onopen = () => {
+      this.opened = true
       this.send({
         t: 'hello',
         pv: [PROTOCOL_VERSION, PROTOCOL_VERSION],
@@ -182,10 +224,13 @@ export class RoomClient {
         4503: 'full',
         4401: 'invalid_token',
         4400: 'outdated',
+        4409: 'too_many_connections',
       }
       this.set({ phase: 'ended', endReason: reason[code] ?? 'not_found' })
       return
     }
+    // Offer the pass again after one attempt without it, so a network failure costs it only once.
+    this.skipPass = this.offeredPass && !this.opened
     this.set({ phase: 'reconnecting' })
     const delay = Math.random() * Math.min(10_000, 250 * 2 ** this.attempt)
     this.attempt++

@@ -3,7 +3,9 @@ import {
   CLOSE,
   LIMITS,
   PROTOCOL_VERSION,
+  WS_SUBPROTOCOL,
   parseClientFrame,
+  readWsProtocols,
   type ChatMessage,
   type ClientMessage,
   type Member,
@@ -34,6 +36,12 @@ import {
 import { logSalt, testOverride, type ConfigEnv } from './config.js'
 import { createLogger, roomHash, type Logger, type Reason } from './logger.js'
 import { DEAD_PEER_MS, isSilent, seenNeedsWrite, SWEEP_INTERVAL_MS, sweepDue } from './sweep.js'
+import {
+  PENDING_PER_MEMBER,
+  pendingEvictions,
+  SILENT_SOCKET_MS,
+  SOCKETS_PER_MEMBER,
+} from './limits.js'
 import {
   closeCodeLabel,
   createMetrics,
@@ -108,6 +116,14 @@ interface Attachment {
   lastSeenAt?: number
   /** Disconnect already handled (by the sweep or a close event); the socket no longer counts. */
   gone?: boolean
+  /** Hashed source network from the Worker (F2), for pending socket limits; never logged. */
+  source?: string
+  /** Its hello arrived (set before any await), so it is no longer a pending socket. */
+  helloSeen?: boolean
+  /** Opening order in this room, for "oldest pending" (Date.now() repeats within a request). */
+  seq?: number
+  /** Member whose pass this socket presented when it opened (F2); counted per member, not as anonymous. */
+  passMember?: string
 }
 
 const UNCLAIMED_TTL_MS = 60_000
@@ -217,6 +233,10 @@ export class Room extends DurableObject<Env> {
     if (!this.meta) return new Response('not found', { status: 404 })
     if (request.headers.get('Upgrade') !== 'websocket')
       return new Response('upgrade required', { status: 426 })
+    const source = request.headers.get('x-source-key') ?? 'unknown'
+    const offered = readWsProtocols(request.headers.get('Sec-WebSocket-Protocol'))
+    const passMember = offered.pass ? this.memberForPass(offered.pass) : null
+    await this.evictPending(source, passMember)
     const pair = new WebSocketPair()
     const [client, server] = [pair[0], pair[1]]
     this.ctx.acceptWebSocket(server)
@@ -233,6 +253,9 @@ export class Room extends DurableObject<Env> {
       voice: { mic: false, cam: false },
       openedAt: Date.now(),
       lastSeenAt: Date.now(),
+      source,
+      seq: this.nextSocketSeq(),
+      ...(passMember ? { passMember } : {}),
     }
     server.serializeAttachment(att)
     this.log.info('ws.open', {
@@ -241,7 +264,9 @@ export class Room extends DurableObject<Env> {
     })
     // The alarm enforces the hello deadline even if the object hibernates.
     await this.armAlarm()
-    return new Response(null, { status: 101, webSocket: client })
+    // A client that offers the subprotocol must get it back, or the browser drops the socket.
+    const headers: HeadersInit = offered.offered ? { 'Sec-WebSocket-Protocol': WS_SUBPROTOCOL } : {}
+    return new Response(null, { status: 101, webSocket: client, headers })
   }
 
   override async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
@@ -357,6 +382,92 @@ export class Room extends DurableObject<Env> {
     return a
   }
 
+  /** The member a pass belongs to, unless that member was removed. */
+  private memberForPass(pass: string): string | null {
+    for (const m of this.members.values())
+      if (!m.banned && safeEqual(m.tokenHash, pass)) return m.id
+    return null
+  }
+
+  /** The next socket opening number, continuing after hibernation from the highest held. */
+  private nextSocketSeq(): number {
+    if (this.socketSeq === null) {
+      this.socketSeq = Math.max(0, ...this.ctx.getWebSockets().map((s) => this.att(s)?.seq ?? 0))
+    }
+    return ++this.socketSeq
+  }
+
+  private socketSeq: number | null = null
+
+  /**
+   * Makes room for a new pending socket from `source` (F2): closes the oldest pending socket of
+   * that source, then the oldest in the room, at their limits. The newcomer is always accepted.
+   */
+  private async evictPending(source: string, passMember: string | null): Promise<void> {
+    const pending = this.liveSockets().flatMap((s) => {
+      const p = this.att(s)
+      return p && p.memberId === null && !p.helloSeen
+        ? [
+            {
+              id: p.connId,
+              source: p.source ?? 'unknown',
+              order: p.seq ?? 0,
+              ws: s,
+              member: p.passMember,
+            },
+          ]
+        : []
+    })
+    // A returning member's sockets count only against that member; anonymous ones share the
+    // per source and per room limits and can never push a member's socket out.
+    const evictions = passMember
+      ? pendingEvictions(
+          pending.filter((p) => p.member === passMember).map((p) => ({ ...p, source: 'member' })),
+          'member',
+          PENDING_PER_MEMBER,
+          Infinity,
+        ).map((e) => ({ id: e.id, scope: 'member' as const }))
+      : pendingEvictions(
+          pending.filter((p) => p.member === undefined),
+          source,
+        )
+    for (const { id, scope } of evictions) {
+      const victim = pending.find((p) => p.id === id)!.ws
+      const claimed = this.markGone(victim)
+      this.log.info('ws.evicted', {
+        connId: id,
+        code: CLOSE.helloTimeout,
+        reason: 'pending_evicted',
+      })
+      this.metrics.emit({ event: 'pending_evicted', blob2: scope, double1: 1 })
+      this.closeWs(victim, CLOSE.helloTimeout, 'too many pending connections')
+      if (claimed) await this.onDisconnect(victim, CLOSE.helloTimeout, claimed)
+    }
+  }
+
+  /**
+   * Whether a member may add a socket (F2). At the limit, the member's least recently seen socket
+   * gives way if it has been silent for SILENT_SOCKET_MS (a ghost of a dropped network);
+   * otherwise the newcomer is refused and the existing sockets are left alone, so there is no
+   * eviction loop.
+   */
+  private async makeRoomForSocket(ws: WebSocket, memberId: string): Promise<boolean> {
+    const mine = this.liveSockets().filter((s) => s !== ws && this.att(s)?.memberId === memberId)
+    if (mine.length < SOCKETS_PER_MEMBER) return true
+    const now = Date.now()
+    const silent = mine
+      .map((s) => ({ s, seen: this.att(s)?.lastSeenAt ?? this.att(s)?.openedAt ?? 0 }))
+      .filter((x) => now - x.seen > SILENT_SOCKET_MS)
+      .sort((x, y) => x.seen - y.seen)[0]
+    if (!silent) return false
+    const claimed = this.markGone(silent.s)
+    if (!claimed) return true
+    this.log.info('ws.evicted', { connId: claimed.connId, code: 1001, reason: 'silent_replaced' })
+    this.closeWs(silent.s, 1001, 'replaced by a new connection')
+    await this.onDisconnect(silent.s, 1001, claimed)
+    return true
+  }
+
   /** Handles a disconnect once; `claimed` is the attachment when the caller already claimed it. */
   private async onDisconnect(ws: WebSocket, code: number, claimed?: Attachment): Promise<void> {
     const a = claimed ?? this.markGone(ws)
@@ -407,6 +518,11 @@ export class Room extends DurableObject<Env> {
     if (!meta) return this.helloFail(ws, a, CLOSE.notFound, 'room not found', 'not_found')
     if (a.memberId !== null)
       return this.helloFail(ws, a, CLOSE.badHello, 'duplicate hello', 'duplicate')
+    // No longer pending from here on, before any await, so a hello in flight is never evicted.
+    if (!a.helloSeen) {
+      a.helloSeen = true
+      ws.serializeAttachment(a)
+    }
     if (msg.pv[0] > PROTOCOL_VERSION || msg.pv[1] < PROTOCOL_VERSION) {
       this.send(ws, {
         t: 'error',
@@ -423,6 +539,10 @@ export class Room extends DurableObject<Env> {
       if (!member)
         return this.helloFail(ws, a, CLOSE.invalidToken, 'invalid token', 'invalid_token')
       if (member.banned) return this.helloFail(ws, a, CLOSE.kicked, 'removed', 'banned')
+      if (!(await this.makeRoomForSocket(ws, member.id))) {
+        this.metrics.emit({ event: 'member_too_many', double1: 1 })
+        return this.helloFail(ws, a, CLOSE.tooManyConnections, 'too many connections', 'too_many')
+      }
     } else {
       if (meta.settings.locked) return this.helloFail(ws, a, CLOSE.locked, 'locked', 'locked')
       if (
