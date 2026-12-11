@@ -40,4 +40,29 @@ describe('RoomClient reconnect', () => {
     expect(sockets).toHaveLength(2)
     client.close()
   })
+
+  it('ends with too_many_connections on close code 4409 and does not reconnect', () => {
+    const sockets: DeadNetworkSocket[] = []
+    const client = new RoomClient({
+      url: 'ws://test/v1/rooms/r/ws',
+      name: 'Kim',
+      kind: 'web',
+      role: 'ui',
+      version: 'test',
+      createSocket: () => {
+        const s = new DeadNetworkSocket()
+        sockets.push(s)
+        return s
+      },
+    })
+    client.connect()
+    sockets[0]!.onclose?.({ code: 4409 })
+    expect(client.getSnapshot()).toMatchObject({
+      phase: 'ended',
+      endReason: 'too_many_connections',
+    })
+    vi.advanceTimersByTime(20_000)
+    expect(sockets).toHaveLength(1)
+    client.close()
+  })
 })

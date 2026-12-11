@@ -270,6 +270,15 @@ function LiveRoom({
     if (snap.endReason === 'invalid_token') {
       return <Ended reason="invalid_token" onRetry={() => window.location.reload()} />
     }
+    if (snap.endReason === 'too_many_connections') {
+      return (
+        <Ended
+          reason="too_many_connections"
+          onRetry={() => window.location.reload()}
+          retryLabel={m.reload}
+        />
+      )
+    }
     return <Ended reason={snap.endReason ?? 'not_found'} />
   }
 
@@ -601,7 +610,15 @@ function Banner({ children, tone }: { children: React.ReactNode; tone: 'warning'
   )
 }
 
-function Ended({ reason, onRetry }: { reason: keyof typeof m.ended; onRetry?: () => void }) {
+function Ended({
+  reason,
+  onRetry,
+  retryLabel = m.joinAgain,
+}: {
+  reason: keyof typeof m.ended
+  onRetry?: () => void
+  retryLabel?: string
+}) {
   return (
     <Centered>
       <div className="animate-pop max-w-sm text-center">
@@ -618,7 +635,7 @@ function Ended({ reason, onRetry }: { reason: keyof typeof m.ended; onRetry?: ()
             onClick={onRetry}
             className="mt-3 ml-3 inline-flex h-12 items-center rounded-full bg-surface-2 px-6 font-semibold hover:bg-surface-3"
           >
-            {m.joinAgain}
+            {retryLabel}
           </button>
         )}
       </div>

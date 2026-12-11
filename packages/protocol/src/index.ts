@@ -235,6 +235,8 @@ export const CLOSE = {
   kicked: 4403,
   notFound: 4404,
   helloTimeout: 4408,
+  /** This member already holds the most connections allowed; terminal for this client only. */
+  tooManyConnections: 4409,
   tooLarge: 4413,
   locked: 4423,
   abuse: 4429,
@@ -249,6 +251,7 @@ export const TERMINAL_CLOSE_CODES: ReadonlySet<number> = new Set([
   CLOSE.invalidToken,
   CLOSE.full,
   CLOSE.badHello,
+  CLOSE.tooManyConnections,
 ])
 
 // ---------------------------------------------------------------- HTTP

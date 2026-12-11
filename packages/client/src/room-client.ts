@@ -26,7 +26,8 @@ export interface SocketLike {
 }
 
 export type Phase = 'connecting' | 'syncing' | 'live' | 'reconnecting' | 'ended'
-export type EndReason = 'kicked' | 'not_found' | 'locked' | 'full' | 'invalid_token' | 'outdated'
+export type EndReason =
+  'kicked' | 'not_found' | 'locked' | 'full' | 'invalid_token' | 'outdated' | 'too_many_connections'
 
 export interface RoomSnapshot {
   phase: Phase
@@ -182,6 +183,7 @@ export class RoomClient {
         4503: 'full',
         4401: 'invalid_token',
         4400: 'outdated',
+        4409: 'too_many_connections',
       }
       this.set({ phase: 'ended', endReason: reason[code] ?? 'not_found' })
       return
