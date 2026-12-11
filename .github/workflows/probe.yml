@@ -1,0 +1,69 @@
+name: Probe
+
+# Hourly synthetic probe of the live service (hardening 7.5, 17l). Skipped, at no cost, until the
+# repository variable PROBE_URL is set. The script's own retry after 60 s means a single network
+# blip does not open an issue, so no state is carried between runs.
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: vars.PROBE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One job: splitting the reporting into a second job would double the billed minutes.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/probe.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - name: Run the probe
+        id: probe
+        env:
+          PROBE_URL: ${{ vars.PROBE_URL }}
+          PROBE_ORIGIN: ${{ vars.PROBE_ORIGIN }}
+          PROBE_CODE: ${{ secrets.PROBE_CODE }}
+        # Only step names reach the log; the script never prints the code, room id or tokens.
+        run: |
+          set -o pipefail
+          node scripts/probe.mjs | tee probe.out
+      - name: Open or update the probe issue
+        if: failure() && steps.probe.conclusion == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          step=$(grep -oE '^FAILED [a-z_]+' probe.out | head -1 | cut -d' ' -f2)
+          body="Probe failed at step \`${step:-unknown}\`. Run: $RUN_URL"
+          open=$(gh issue list --label probe --state open --author 'app/github-actions' --json number -q '.[0].number')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh label create probe --color B60205 --description 'Synthetic probe failures' 2>/dev/null || true
+            gh issue create --title 'Synthetic probe failing' --label probe --body "$body"
+          fi
+      - name: Close the probe issue
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          for n in $(gh issue list --label probe --state open --author 'app/github-actions' --json number -q '.[].number'); do
+            gh issue close "$n" --comment 'Probe passing again.'
+          done
