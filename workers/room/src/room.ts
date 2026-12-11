@@ -920,14 +920,18 @@ export class Room extends DurableObject<Env> {
       if (a.lastSeenAt === undefined) {
         // Stored before this rule existed: start its clock now, so it converges across wakes.
         a.lastSeenAt = this.wokeAt
-        ws.serializeAttachment(a)
+        try {
+          ws.serializeAttachment(a)
+        } catch {
+          // Closed by the runtime meanwhile: its close event handles it.
+        }
       }
       if (!isSilent(a.lastSeenAt, this.wokeAt, now, deadline)) continue
+      const claimed = this.markGone(ws)
+      if (!claimed) continue
       const silentMs = now - (a.lastSeenAt ?? this.wokeAt)
       this.log.info('peer.silent_close', { connId: a.connId, durationMs: silentMs })
       this.metrics.emit({ event: 'peer_silent_close', double1: silentMs })
-      const claimed = this.markGone(ws)
-      if (!claimed) continue
       this.closeWs(ws, 1001, 'silent')
       await this.onDisconnect(ws, 1001, claimed)
     }
