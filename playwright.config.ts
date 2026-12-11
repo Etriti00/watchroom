@@ -33,6 +33,17 @@ export default defineConfig({
     { name: 'ui', testDir: 'tests/e2e', grepInvert: /@perf/, use: uiUse },
     // Loads the E2E build of the extension (pnpm --filter @watchroom/extension build:e2e).
     { name: 'extension', testDir: 'tests/extension', grepInvert: /@perf/ },
+    // Connection faults through a TCP proxy (ADR 0013). Serial and after the parallel projects:
+    // the journeys measure sync after recovery, and parallel browsers would distort it. perf runs
+    // after chaos, so a chaos failure also skips the sync latency gates.
+    {
+      name: 'chaos',
+      testDir: 'tests/chaos',
+      fullyParallel: false,
+      workers: 1,
+      use: uiUse,
+      dependencies: ['api', 'ui', 'extension'],
+    },
     // Sync latency gates measure wall clock timing, so they run alone, one at a time, after
     // everything else. Sharing the CPU with parallel browsers distorts the result.
     {
@@ -43,7 +54,7 @@ export default defineConfig({
       fullyParallel: false,
       workers: 1,
       use: uiUse,
-      dependencies: ['api', 'ui', 'extension'],
+      dependencies: ['api', 'ui', 'extension', 'chaos'],
     },
   ],
   webServer: {
