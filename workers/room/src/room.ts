@@ -33,6 +33,7 @@ import {
 } from './livekit.js'
 import { logSalt, testOverride, type ConfigEnv } from './config.js'
 import { createLogger, roomHash, type Logger, type Reason } from './logger.js'
+import { DEAD_PEER_MS, isSilent, seenNeedsWrite, SWEEP_INTERVAL_MS, sweepDue } from './sweep.js'
 import {
   closeCodeLabel,
   createMetrics,
@@ -103,6 +104,10 @@ interface Attachment {
   syncSince?: number
   /** The first ready and in sync status after hello was already measured. */
   joinedInSync?: boolean
+  /** Last inbound message, rewritten at most every 15 s (dead peer sweep, F1). */
+  lastSeenAt?: number
+  /** Disconnect already handled (by the sweep or a close event); the socket no longer counts. */
+  gone?: boolean
 }
 
 const UNCLAIMED_TTL_MS = 60_000
@@ -148,6 +153,13 @@ export class Room extends DurableObject<Env> {
 
   /** Bound to this room's roomHash once the constructor's async setup runs. */
   private log: Logger = createLogger('room-do')
+  /** When this instance woke (in memory). */
+  private readonly wokeAt = Date.now()
+  /**
+   * When this instance last swept for silent sockets. Unknown after a wake, so the first message or
+   * alarm after waking sweeps: a room that hibernates between messages would otherwise never sweep.
+   */
+  private lastSweepAt = 0
   private metrics: Metrics = createMetrics({})
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -220,6 +232,7 @@ export class Room extends DurableObject<Env> {
       away: false,
       voice: { mic: false, cam: false },
       openedAt: Date.now(),
+      lastSeenAt: Date.now(),
     }
     server.serializeAttachment(att)
     this.log.info('ws.open', {
@@ -242,7 +255,14 @@ export class Room extends DurableObject<Env> {
 
   private async handleMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
     const a = this.att(ws)
-    if (!a) return
+    if (!a || a.gone) return
+    const now = Date.now()
+    if (seenNeedsWrite(a.lastSeenAt, now, this.deadPeerMs())) {
+      a.lastSeenAt = now
+      ws.serializeAttachment(a)
+    }
+    // Busy rooms sweep from here so they never wait for the alarm.
+    if (sweepDue(this.lastSweepAt, now, this.sweepIntervalMs(), true)) await this.sweep(now)
     if (typeof raw !== 'string' || raw.length > LIMITS.frameBytes) {
       this.closeWs(ws, CLOSE.tooLarge, 'frame too large')
       return
@@ -322,7 +342,14 @@ export class Room extends DurableObject<Env> {
 
   private async onDisconnect(ws: WebSocket, code: number): Promise<void> {
     const a = this.att(ws)
-    if (!a) return
+    // A swept socket can still get a late close event: handle each disconnect once.
+    if (!a || a.gone) return
+    a.gone = true
+    try {
+      ws.serializeAttachment(a)
+    } catch {
+      // Already closed: the in memory flag is enough for this invocation.
+    }
     const now = Date.now()
     this.log.info('ws.close', { connId: a.connId, code, durationMs: now - a.openedAt })
     this.metrics.emit({
@@ -612,7 +639,7 @@ export class Room extends DurableObject<Env> {
     await this.ctx.storage.put('meta', this.meta)
     // Failures are logged inside; the ban and the new room already hold.
     await removeFromCall(this.env, old, removed).catch(() => undefined)
-    for (const ws of this.ctx.getWebSockets()) {
+    for (const ws of this.liveSockets()) {
       const a = this.att(ws)
       if (a?.inCall && a.memberId && a.memberId !== removed) await this.sendCallToken(ws, a)
     }
@@ -656,8 +683,7 @@ export class Room extends DurableObject<Env> {
     const meta = this.meta
     if (!meta || this.playback.mediaId === null) return
     const now = Date.now()
-    const players = this.ctx
-      .getWebSockets()
+    const players = this.liveSockets()
       .map((s) => this.att(s))
       .filter((x): x is Attachment => !!x && x.role === 'player' && x.memberId !== null)
     const d = waitDecision({
@@ -751,7 +777,7 @@ export class Room extends DurableObject<Env> {
     const now = Date.now()
     const due: number[] = []
     if (this.meta?.staleCallRooms?.length) due.push(now + STALE_CALL_RETRY_MS)
-    const sockets = this.ctx.getWebSockets().filter((s) => s !== closing)
+    const sockets = this.liveSockets().filter((s) => s !== closing)
     if (this.meta?.claimDeadline) due.push(this.meta.claimDeadline)
     const host = this.meta?.hostMemberId
     const othersOnline = sockets.some((s) => {
@@ -770,6 +796,9 @@ export class Room extends DurableObject<Env> {
     if (this.playback.autoPaused && this.playback.waitSince !== null) {
       due.push(this.playback.waitSince + testOverride(this.env, 'WAIT_TIMEOUT_MS', WAIT_TIMEOUT_MS))
     }
+    // While members are connected, sweep for silent sockets at a steady cadence.
+    if (sockets.some((s) => this.att(s)?.memberId))
+      due.push(this.lastSweepAt + this.sweepIntervalMs())
     if (sockets.length === 0) due.push(now + testOverride(this.env, 'IDLE_EXPIRY_MS', 86_400_000))
     if (due.length) await this.ctx.storage.setAlarm(Math.max(now + 10, Math.min(...due)))
   }
@@ -788,7 +817,9 @@ export class Room extends DurableObject<Env> {
     if (!meta) return
     await this.retryStaleCalls()
     const now = Date.now()
-    const sockets = this.ctx.getWebSockets()
+    this.log.info('alarm.run', { count: this.ctx.getWebSockets().length })
+    if (sweepDue(this.lastSweepAt, now, this.sweepIntervalMs(), false)) await this.sweep(now)
+    const sockets = this.liveSockets()
     for (const s of sockets) {
       const a = this.att(s)
       if (a && a.memberId === null && now - a.openedAt >= HELLO_TIMEOUT_MS) {
@@ -861,6 +892,37 @@ export class Room extends DurableObject<Env> {
 
   // ------------------------------------------------------------------ helpers
 
+  /**
+   * Closes member sockets that have been silent past the deadline (F1). The close handshake never
+   * completes with a vanished peer, so the disconnect is handled here rather than awaited.
+   */
+  private async sweep(now: number): Promise<void> {
+    this.lastSweepAt = now
+    const deadline = this.deadPeerMs()
+    for (const ws of this.liveSockets()) {
+      const a = this.att(ws)
+      if (!a?.memberId || !isSilent(a.lastSeenAt, this.wokeAt, now, deadline)) continue
+      const silentMs = now - (a.lastSeenAt ?? this.wokeAt)
+      this.log.info('peer.silent_close', { connId: a.connId, durationMs: silentMs })
+      this.metrics.emit({ event: 'peer_silent_close', double1: silentMs })
+      this.closeWs(ws, 1001, 'silent')
+      await this.onDisconnect(ws, 1001)
+    }
+  }
+
+  private deadPeerMs(): number {
+    return testOverride(this.env, 'DEAD_PEER_MS', DEAD_PEER_MS)
+  }
+
+  private sweepIntervalMs(): number {
+    return testOverride(this.env, 'SWEEP_INTERVAL_MS', SWEEP_INTERVAL_MS)
+  }
+
+  /** Sockets that still count: closed ones the runtime has not dropped yet are left out. */
+  private liveSockets(): WebSocket[] {
+    return this.ctx.getWebSockets().filter((s) => !this.att(s)?.gone)
+  }
+
   private att(ws: WebSocket): Attachment | null {
     return (ws.deserializeAttachment() as Attachment | null) ?? null
   }
@@ -870,12 +932,12 @@ export class Room extends DurableObject<Env> {
   }
 
   private socketsOf(memberId: string): WebSocket[] {
-    return this.ctx.getWebSockets().filter((s) => this.att(s)?.memberId === memberId)
+    return this.liveSockets().filter((s) => this.att(s)?.memberId === memberId)
   }
 
   private onlineMemberIds(): Set<string> {
     const ids = new Set<string>()
-    for (const s of this.ctx.getWebSockets()) {
+    for (const s of this.liveSockets()) {
       const id = this.att(s)?.memberId
       if (id) ids.add(id)
     }
@@ -888,8 +950,7 @@ export class Room extends DurableObject<Env> {
   }
 
   private stalledPlayerIds(): string[] {
-    const ids = this.ctx
-      .getWebSockets()
+    const ids = this.liveSockets()
       .map((s) => this.att(s))
       .filter(
         (x): x is Attachment =>
@@ -996,7 +1057,7 @@ export class Room extends DurableObject<Env> {
 
   private broadcast(msg: ServerMessage, exclude?: WebSocket) {
     const frame = JSON.stringify(msg)
-    for (const s of this.ctx.getWebSockets()) {
+    for (const s of this.liveSockets()) {
       if (s === exclude) continue
       if (this.att(s)?.memberId === null) continue
       try {
