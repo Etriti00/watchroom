@@ -9,7 +9,12 @@ import { cpuSeconds, findWorkerd, rssMb } from './proc'
 // Manual load scenarios (hardening 17i), run with `pnpm test:load` or the Load workflow. A
 // regression gate, not a capacity claim: one machine runs both the server and every member.
 
-const ROOMS = Number(process.env.LOAD_ROOMS ?? 20)
+/**
+ * The spec's fleet is 100 rooms of 8, which the Load workflow runs on Linux. Locally the default
+ * is 30: wrangler dev on one Windows machine refuses connections from about 350 simultaneous
+ * joins on (measured during 17i), and the members' retries then measure the machine, not us.
+ */
+const ROOMS = Number(process.env.LOAD_ROOMS ?? (process.env.CI ? 100 : 30))
 const MEMBERS = Number(process.env.LOAD_MEMBERS ?? 8)
 const SECONDS = Number(process.env.LOAD_SECONDS ?? 60)
 
@@ -19,8 +24,11 @@ const SECONDS = Number(process.env.LOAD_SECONDS ?? 60)
  */
 const P99_BUDGET_MS = 500
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
 const REPORT = 'load-report.json'
-const startedAt = Date.now()
+/** Set by scripts/run-load.mjs, or by the Load workflow's first step so setup time counts too. */
+const startedAt = Number(process.env.LOAD_STARTED_AT ?? Date.now())
 
 // Every member connects from one address, so the per address limits are raised; the per
 // connection limits, which the members stay under, are unchanged.
@@ -66,7 +74,6 @@ async function scenario(
   name: string,
   body: (w: ManagedWorker) => Promise<{ fleet: Fleet; extra?: Record<string, unknown> }>,
 ): Promise<ScenarioReport> {
-  if (existsSync(REPORT) && name === 'steady') writeFileSync(REPORT, '{}')
   const w = await ManagedWorker.start(VARS)
   let fleet: Fleet | undefined
   try {
@@ -109,6 +116,9 @@ async function scenario(
 
 function expectHealthy(r: ScenarioReport): void {
   expect(r.connectFailures, 'members that could not join').toBe(0)
+  expect(r.unacked, 'controls never acknowledged').toBe(0)
+  expect(r.errors, 'error replies').toEqual({})
+  expect(r.closeCodes, 'unexpected closes').toEqual({})
   expect(r.lost, 'state messages lost').toBe(0)
   expect(r.regressions, 'revisions out of order').toBe(0)
   expect(r.errorLogLines, 'error log lines').toBe(0)
@@ -126,15 +136,14 @@ test('steady: every room plays for the whole window', async () => {
 
 test('join storm: every member of every room joins at once', async () => {
   const r = await scenario('joinStorm', async (w) => {
+    // Every guest joins at once while every room is already playing and changing state.
+    const fleet = await Fleet.rooms({ base: w.url, rooms: ROOMS, members: MEMBERS })
+    fleet.startTraffic()
     const joining = Date.now()
-    const fleet = await Fleet.start({
-      base: w.url,
-      rooms: ROOMS,
-      members: MEMBERS,
-      joinStorm: true,
-    })
+    await fleet.joinGuests(true)
     const joinMs = Date.now() - joining
-    await fleet.drive(Math.min(SECONDS, 20) * 1000)
+    await sleep(Math.min(SECONDS, 20) * 1000)
+    await fleet.finish()
     return { fleet, extra: { joinMs } }
   })
   expect(r.members).toBe(ROOMS * MEMBERS)
@@ -144,10 +153,14 @@ test('join storm: every member of every room joins at once', async () => {
 test('reconnect storm: every guest drops and resumes as the same member', async () => {
   const r = await scenario('reconnectStorm', async (w) => {
     const fleet = await Fleet.start({ base: w.url, rooms: ROOMS, members: MEMBERS })
+    // Traffic keeps running while every guest drops and resumes, so states are sent while
+    // members are away (covered by their welcome) and while they come back.
     const half = (Math.min(SECONDS, 40) * 1000) / 2
-    await fleet.drive(half)
+    fleet.startTraffic()
+    await sleep(half)
     const storm = await fleet.reconnectStorm()
-    await fleet.drive(half)
+    await sleep(half)
+    await fleet.finish()
     return { fleet, extra: { storm } }
   })
   expect(r.storm).toEqual({ resumed: ROOMS * (MEMBERS - 1), changed: 0, failed: 0 })

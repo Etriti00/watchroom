@@ -37,7 +37,14 @@ export default defineConfig({
   projects: LOAD
     ? [
         // Manual load scenarios (hardening 17i): one at a time, each on its own worker.
-        { name: 'load', testDir: 'tests/load', fullyParallel: false, workers: 1, timeout: 0 },
+        {
+          name: 'load',
+          testDir: 'tests/load',
+          fullyParallel: false,
+          workers: 1,
+          // The window plus room setup and teardown for the largest fleet.
+          timeout: (Number(process.env.LOAD_SECONDS ?? 60) + 600) * 1000,
+        },
       ]
     : [
         { name: 'api', testDir: 'tests/api' },

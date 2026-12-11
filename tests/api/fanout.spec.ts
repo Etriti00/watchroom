@@ -17,8 +17,10 @@ test('controls fan out to every member of 5 rooms of 8, in order and without los
     test.info().annotations.push({ type: 'fan out', description: JSON.stringify(s.latency) })
     expect(s.connectFailures).toBe(0)
     expect(s.members).toBe(40)
-    // 5 rooms, 7 receivers, about 10 controls each.
-    expect(s.latency.samples).toBeGreaterThanOrEqual(5 * 7 * 8)
+    // 5 rooms, 7 receivers, about 10 controls each. With nothing lost or unacked, every control
+    // sent was checked at every receiver; the loose floor only guards against a stalled timer.
+    expect(s.latency.samples).toBeGreaterThanOrEqual(5 * 7 * 5)
+    expect(s.unacked).toBe(0)
     expect(s.lost).toBe(0)
     expect(s.regressions).toBe(0)
     expect(s.errors).toEqual({})

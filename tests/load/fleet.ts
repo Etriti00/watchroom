@@ -4,6 +4,9 @@ import { ORIGIN, TestClient } from '../fixtures/wsclient'
 // Virtual members for the load project (hardening 17i), built on TestClient. Every receiver checks
 // what it is sent as it arrives; nothing is kept per message beyond the revision arrival times.
 
+/** Connection attempts per join before a member counts as failed to connect. */
+const MAX_CONNECT_ATTEMPTS = 8
+
 const MEDIA = {
   mediaId: 'url:10ad10ad10ad10ad',
   title: 'Load clip',
@@ -44,20 +47,53 @@ class VirtualMember {
 
   connect(): TestClient {
     const c = new TestClient(this.room.roomId, ORIGIN, {}, this.room.base)
+    let opened = false
+    c.ws.addEventListener('open', () => (opened = true))
     c.onMessage = (m, at) => this.receive(m, at)
     c.ws.addEventListener('close', (e) => {
-      if (!this.leaving) bump(this.closeCodes, e.code)
+      // A connection refused before it opened is retried by `connectAndJoin`, not a close.
+      if (!this.leaving && opened) bump(this.closeCodes, e.code)
     })
     this.client = c
     return c
   }
 
+  /** Connection attempts that were refused before opening and then retried. */
+  refusals = 0
+
+  /**
+   * Connects and says hello. A connection refused before it opens is retried after the same
+   * jittered backoff as the real client (RoomClient): random up to 250 ms doubling, at most 10 s.
+   */
+  async connectAndJoin(extra: Record<string, unknown>): Promise<void> {
+    for (let attempt = 0; ; attempt++) {
+      if (attempt > 0) this.connect()
+      try {
+        await this.client.open()
+      } catch (err) {
+        if (attempt >= MAX_CONNECT_ATTEMPTS - 1) throw err
+        this.refusals++
+        await sleep(Math.random() * Math.min(10_000, 250 * 2 ** attempt))
+        continue
+      }
+      await this.join(extra)
+      return
+    }
+  }
+
   leaving = false
+  /** Welcomed on the current connection; traffic is only sent then, as the real client does. */
+  joined = false
+
+  get active(): boolean {
+    return this.joined && !this.leaving && this.client.ws.readyState === WebSocket.OPEN
+  }
 
   async join(extra: Record<string, unknown>): Promise<void> {
     const welcome = await this.client.hello(this.name, extra)
     this.client.record = false
     this.client.inbox.length = 0
+    this.joined = true
     this.memberId = welcome.memberId
     if (welcome.token) this.token = welcome.token
     this.lastRevision = Math.max(this.lastRevision, welcome.state.revision)
@@ -79,8 +115,11 @@ class VirtualMember {
   /** Closes the connection; the member stays in the room and can resume with its token. */
   drop(): void {
     const span = this.spans.at(-1)
-    if (span) span.until = this.room.lastAcked
+    // States already acknowledged to the host but still in flight to this member are not
+    // counted as lost; any earlier missing revision is below this bound and still is.
+    if (span) span.until = this.lastRevision
     this.leaving = true
+    this.joined = false
     this.client.close()
   }
 
@@ -88,7 +127,7 @@ class VirtualMember {
     await this.client.waitClose(10_000)
     this.leaving = false
     this.connect()
-    await this.join({ token: this.token })
+    await this.connectAndJoin({ token: this.token })
     return this.memberId
   }
 }
@@ -98,7 +137,7 @@ class FleetRoom {
   host!: VirtualMember
   guests: VirtualMember[] = []
   /** Send time of each control, by its id, then by the revision its state carried. */
-  private sentAt = new Map<string, number>()
+  sentAt = new Map<string, number>()
   revisionSentAt = new Map<number, number>()
   lastAcked = -1
   private seq = 0
@@ -113,7 +152,8 @@ class FleetRoom {
     const at = this.sentAt.get(id)
     if (at === undefined) return
     this.sentAt.delete(id)
-    this.revisionSentAt.set(revision, at)
+    // A no op control is acknowledged at the current revision: keep the first send time.
+    if (!this.revisionSentAt.has(revision)) this.revisionSentAt.set(revision, at)
     this.lastAcked = Math.max(this.lastAcked, revision)
   }
 
@@ -148,6 +188,10 @@ export interface FleetStats {
   errors: Record<string, number>
   rateLimitHits: number
   connectFailures: number
+  /** Controls the host never saw acknowledged: lost before any fan out could be checked. */
+  unacked: number
+  /** Connections refused before opening and retried with backoff (an overloaded listener). */
+  connectRetries: number
 }
 
 export class Fleet {
@@ -161,11 +205,15 @@ export class Fleet {
     this.opts = opts
   }
 
-  /**
-   * Creates the rooms and their hosts, then connects every guest. With `joinStorm` all guests of
-   * all rooms connect at once; otherwise room by room.
-   */
-  static async start(opts: FleetOptions & { joinStorm?: boolean }): Promise<Fleet> {
+  /** Creates the rooms with their hosts and media, then connects every guest room by room. */
+  static async start(opts: FleetOptions): Promise<Fleet> {
+    const fleet = await Fleet.rooms(opts)
+    await fleet.joinGuests(false)
+    return fleet
+  }
+
+  /** Creates the rooms with their hosts and media, without guests. */
+  static async rooms(opts: FleetOptions): Promise<Fleet> {
     const fleet = new Fleet(opts)
     for (let i = 0; i < opts.rooms; i++) {
       const room = new FleetRoom(opts.base)
@@ -182,32 +230,43 @@ export class Fleet {
       await room.load()
       fleet.rooms.push(room)
     }
-    const guests = fleet.rooms.flatMap((room) =>
-      Array.from({ length: opts.members - 1 }, (_, g) => () => fleet.addGuest(room, g)),
-    )
-    if (opts.joinStorm) await Promise.all(guests.map((join) => join()))
-    else for (const join of guests) await join()
     return fleet
+  }
+
+  /** Connects every guest: all of every room at once in a storm, otherwise one by one. */
+  async joinGuests(storm: boolean): Promise<void> {
+    const joins = this.rooms.flatMap((room) =>
+      Array.from({ length: this.opts.members - 1 }, (_, g) => () => this.addGuest(room, g)),
+    )
+    if (storm) await Promise.all(joins.map((join) => join()))
+    else for (const join of joins) await join()
   }
 
   private async addGuest(room: FleetRoom, g: number): Promise<void> {
     const guest = new VirtualMember(room, `Guest ${g + 1}`)
     try {
-      await guest.join({})
+      await guest.connectAndJoin({})
       room.guests.push(guest)
     } catch {
       this.connectFailures++
     }
   }
 
-  /** Runs traffic for a while: controls from each host, status and pings from each guest. */
+  /** Runs traffic for a while, then waits for every control to be delivered. */
   async drive(ms: number): Promise<void> {
+    this.startTraffic()
+    await sleep(ms)
+    await this.finish()
+  }
+
+  /** Starts controls from each host, status and pings from each guest, until `finish()`. */
+  startTraffic(): void {
     const { ctlEveryMs = 1000, statusEveryMs = 2000 } = this.opts
     this.timers.push(setInterval(() => this.rooms.forEach((r) => r.sendControl()), ctlEveryMs))
     this.timers.push(
       setInterval(() => {
         for (const g of this.guests()) {
-          if (g.client.ws.readyState !== WebSocket.OPEN || g.leaving) continue
+          if (!g.active) continue
           g.client.send({ t: 'status', s: 'ready', sync: 'in_sync', d: 0, rtt: 5 })
         }
       }, statusEveryMs),
@@ -215,12 +274,14 @@ export class Fleet {
     this.timers.push(
       setInterval(() => {
         for (const m of this.all()) {
-          if (m.client.ws.readyState === WebSocket.OPEN && !m.leaving)
-            m.client.send({ t: 'ping', i: 1, c: Date.now() })
+          if (m.active) m.client.send({ t: 'ping', i: 1, c: Date.now() })
         }
       }, 10_000),
     )
-    await sleep(ms)
+  }
+
+  /** Stops the traffic and waits until what was sent has arrived. */
+  async finish(): Promise<void> {
     this.stopTraffic()
     await this.drain()
   }
@@ -283,6 +344,8 @@ export class Fleet {
       errors: Object.fromEntries(errors),
       rateLimitHits: errors.get('rate_limited') ?? 0,
       connectFailures: this.connectFailures,
+      unacked: this.rooms.reduce((n, r) => n + r.sentAt.size, 0),
+      connectRetries: this.all().reduce((n, m) => n + m.refusals, 0),
     }
   }
 
@@ -306,14 +369,18 @@ export class Fleet {
     this.timers.splice(0).forEach(clearInterval)
   }
 
-  /** Waits until every connected guest has the last acknowledged state of its room (at most 5 s). */
+  /**
+   * Waits (at most 5 s) until every control is acknowledged and every connected guest has its
+   * room's last acknowledged state. What is still missing then is reported as unacked or lost.
+   */
   private async drain(): Promise<void> {
     const deadline = Date.now() + 5000
     while (Date.now() < deadline) {
-      const behind = this.rooms.some((r) =>
-        r.guests.some((g) => !g.leaving && g.lastRevision < r.lastAcked),
+      const pending = this.rooms.some(
+        (r) =>
+          r.sentAt.size > 0 || r.guests.some((g) => !g.leaving && g.lastRevision < r.lastAcked),
       )
-      if (!behind) return
+      if (!pending) return
       await sleep(50)
     }
   }
