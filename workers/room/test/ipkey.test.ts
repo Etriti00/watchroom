@@ -63,6 +63,6 @@ describe('member pass (security review of #24)', () => {
     expect(readWsProtocols('watchroom')).toEqual({ offered: true, pass: null })
     expect(readWsProtocols(null)).toEqual({ offered: false, pass: null })
     expect(readWsProtocols('watchroom, wr.pass.short')).toEqual({ offered: true, pass: null })
-    expect(wsProtocols('not a pass')).toEqual(['watchroom'])
+    expect(wsProtocols('not a pass')).toEqual([])
   })
 })

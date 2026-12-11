@@ -263,9 +263,12 @@ export async function memberPass(token: string): Promise<string> {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
-/** The subprotocols a client offers: the protocol name, and its pass when it has one. */
+/**
+ * The subprotocols a client offers: the protocol name and its pass, or nothing without a pass, so
+ * a new member's handshake is the same as before the pass existed and works with any server.
+ */
 export function wsProtocols(pass?: string): string[] {
-  return pass && PASS_RE.test(pass) ? [WS_SUBPROTOCOL, PASS_PREFIX + pass] : [WS_SUBPROTOCOL]
+  return pass && PASS_RE.test(pass) ? [WS_SUBPROTOCOL, PASS_PREFIX + pass] : []
 }
 
 /** Reads a `Sec-WebSocket-Protocol` request header: whether the client speaks it, and its pass. */

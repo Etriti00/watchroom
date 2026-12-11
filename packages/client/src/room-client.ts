@@ -106,6 +106,14 @@ export class RoomClient {
   private pass: string | undefined
   private passToken: string | undefined
   private opening = false
+  /** Whether the current socket offered a pass, and whether it opened. */
+  private offeredPass = false
+  private opened = false
+  /**
+   * Set when a socket that offered a pass failed before opening: a server older than the pass
+   * fails that handshake, so the next attempt goes without one (a rollback must not lock out).
+   */
+  private skipPass = false
 
   constructor(private readonly opts: RoomClientOptions) {
     this.token = opts.token
@@ -176,10 +184,15 @@ export class RoomClient {
     const create =
       this.opts.createSocket ??
       ((u: string, p: string[]) => new WebSocket(u, p) as unknown as SocketLike)
-    const pass = this.passToken === this.token ? this.pass : undefined
-    const ws = create(this.opts.url, wsProtocols(pass))
+    const pass = this.passToken === this.token && !this.skipPass ? this.pass : undefined
+    this.skipPass = false
+    const protocols = wsProtocols(pass)
+    this.offeredPass = protocols.length > 0
+    this.opened = false
+    const ws = create(this.opts.url, protocols)
     this.ws = ws
     ws.onopen = () => {
+      this.opened = true
       this.send({
         t: 'hello',
         pv: [PROTOCOL_VERSION, PROTOCOL_VERSION],
@@ -216,6 +229,8 @@ export class RoomClient {
       this.set({ phase: 'ended', endReason: reason[code] ?? 'not_found' })
       return
     }
+    // Offer the pass again after one attempt without it, so a network failure costs it only once.
+    this.skipPass = this.offeredPass && !this.opened
     this.set({ phase: 'reconnecting' })
     const delay = Math.random() * Math.min(10_000, 250 * 2 ** this.attempt)
     this.attempt++

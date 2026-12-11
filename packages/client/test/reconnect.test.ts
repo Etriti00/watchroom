@@ -88,7 +88,37 @@ describe('RoomClient reconnect', () => {
     client.close()
   })
 
-  it('a new member offers only the protocol name', () => {
+  it('after a socket with a pass fails before opening, the next attempt goes without it', async () => {
+    vi.useRealTimers()
+    const offered: string[][] = []
+    const sockets: DeadNetworkSocket[] = []
+    const client = new RoomClient({
+      url: 'ws://test/v1/rooms/r/ws',
+      name: 'Kim',
+      kind: 'web',
+      role: 'ui',
+      version: 'test',
+      token: 'member-token',
+      createSocket: (_url, protocols) => {
+        offered.push(protocols)
+        const s = new DeadNetworkSocket()
+        sockets.push(s)
+        return s
+      },
+    })
+    client.connect()
+    await vi.waitFor(() => expect(offered).toHaveLength(1))
+    // A server older than the pass refuses the handshake: the socket closes without opening.
+    sockets[0]!.onclose?.({ code: 1006 })
+    await vi.waitFor(() => expect(offered).toHaveLength(2), { timeout: 2000 })
+    expect(offered[1]).toEqual([])
+    sockets[1]!.onclose?.({ code: 1006 })
+    await vi.waitFor(() => expect(offered).toHaveLength(3), { timeout: 2000 })
+    expect(offered[2]).toHaveLength(2)
+    client.close()
+  })
+
+  it('a new member offers no subprotocol, as before the pass', () => {
     const offered: string[][] = []
     const client = new RoomClient({
       url: 'ws://test/v1/rooms/r/ws',
@@ -102,7 +132,7 @@ describe('RoomClient reconnect', () => {
       },
     })
     client.connect()
-    expect(offered).toEqual([['watchroom']])
+    expect(offered).toEqual([[]])
     client.close()
   })
 })
