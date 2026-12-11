@@ -89,7 +89,10 @@ export class ManagedWorker {
   /** JSON log lines from every start of this worker, in order. */
   lines(): Array<Record<string, unknown>> {
     const out: Array<Record<string, unknown>> = []
-    for (const raw of this.outputs.join('\n').split('\n')) {
+    for (const colored of this.outputs.join('\n').split('\n')) {
+      // wrangler colors error output; strip the escape codes around the JSON.
+      // eslint-disable-next-line no-control-regex
+      const raw = colored.replace(/\x1b\[[0-9;]*m/g, '')
       const start = raw.indexOf('{"ts"')
       if (start < 0) continue
       try {

@@ -332,9 +332,16 @@ export const BridgeFromExtension = z.discriminatedUnion('type', [
 ])
 export type BridgeFromExtension = z.infer<typeof BridgeFromExtension>
 
+/** Whether `s` takes more than `max` bytes in UTF 8 (a UTF 16 unit is 1 to 3 bytes). */
+export function utf8Over(s: string, max: number): boolean {
+  if (s.length > max) return true
+  if (s.length * 3 <= max) return false
+  return new TextEncoder().encode(s).length > max
+}
+
 /** Parse a raw socket frame. Returns null for anything invalid. */
 export function parseClientFrame(raw: string): ClientMessage | null {
-  if (raw.length > LIMITS.frameBytes) return null
+  if (utf8Over(raw, LIMITS.frameBytes)) return null
   let json: unknown
   try {
     json = JSON.parse(raw)

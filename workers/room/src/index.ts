@@ -1,6 +1,14 @@
 import { Hono } from 'hono'
 import { CreateRoomRequest, RoomId, type CreateRoomResponse } from '@watchroom/protocol'
-import { creationGate, isLocal, logSalt, readinessProblems, testOverride } from './config.js'
+import { readBoundedText } from './body.js'
+import {
+  creationGate,
+  injectFault,
+  isLocal,
+  logSalt,
+  readinessProblems,
+  testOverride,
+} from './config.js'
 import { hashSourceKey, requestSource } from './ipkey.js'
 import { createLogger, roomHash } from './logger.js'
 import { createMetrics, routeTemplate, statusClass } from './metrics.js'
@@ -158,8 +166,8 @@ app.post('/v1/rooms', async (c) => {
     res.headers.set('Retry-After', String(Math.ceil(limited.retryAfterMs() / 1000)))
     return res
   }
-  const body = await c.req.text()
-  if (body.length > 2048) return problem(413, 'Request too large', rid)
+  const body = await readBoundedText(c.req.raw, 2048)
+  if (body === null) return problem(413, 'Request too large', rid)
   let parsed
   try {
     parsed = CreateRoomRequest.safeParse(body ? JSON.parse(body) : {})
@@ -194,6 +202,7 @@ app.get('/v1/rooms/:id', async (c) => {
   const rid = c.get('requestId')
   const ip = sourceOf(c)
   if (ipAllowed(ip, 'info', 60, 20, rateScale(c.env))) return problem(429, 'Too many requests', rid)
+  injectFault(c.env, 'route')
   const id = c.req.param('id')
   if (!RoomId.safeParse(id).success) return problem(404, 'Party not found', rid)
   const info = await c.env.ROOM.get(c.env.ROOM.idFromName(id)).info()

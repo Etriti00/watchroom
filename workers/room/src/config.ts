@@ -27,6 +27,7 @@ export const TEST_OVERRIDES = [
   'METRICS_ECHO',
   'DEAD_PEER_MS',
   'SWEEP_INTERVAL_MS',
+  'FAULT_INJECT',
 ] as const
 export type TestOverride = (typeof TEST_OVERRIDES)[number]
 
@@ -48,6 +49,16 @@ export function isLocal(env: ConfigEnv): boolean {
 /** A numeric test override, honoured only in local; everywhere else the default applies. */
 export function testOverride(env: ConfigEnv, name: TestOverride, fallback: number): number {
   return isLocal(env) ? positiveNumberVar(env[name], fallback, name) : fallback
+}
+
+/**
+ * Test only fault injection, honoured only in local: `FAULT_INJECT=<point>:<message>` makes the
+ * named point throw an Error with that message, to prove errors are answered and logged safely.
+ */
+export function injectFault(env: ConfigEnv, point: 'route' | 'message'): void {
+  if (!isLocal(env)) return
+  const [at, ...msg] = (env.FAULT_INJECT ?? '').split(':')
+  if (at === point) throw new Error(msg.join(':') || 'injected fault')
 }
 
 /** Names of test overrides set outside local (they are ignored, and readiness reports it). */

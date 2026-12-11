@@ -3,6 +3,7 @@ import {
   CLOSE,
   LIMITS,
   PROTOCOL_VERSION,
+  utf8Over,
   WS_SUBPROTOCOL,
   parseClientFrame,
   readWsProtocols,
@@ -33,7 +34,8 @@ import {
   setCallRole,
   type LiveKitEnv,
 } from './livekit.js'
-import { logSalt, testOverride, type ConfigEnv } from './config.js'
+import { injectFault, logSalt, testOverride, type ConfigEnv } from './config.js'
+import { runDetached } from './detached.js'
 import { createLogger, roomHash, type Logger, type Reason } from './logger.js'
 import { DEAD_PEER_MS, isSilent, seenNeedsWrite, SWEEP_INTERVAL_MS, sweepDue } from './sweep.js'
 import {
@@ -273,8 +275,11 @@ export class Room extends DurableObject<Env> {
     try {
       await this.handleMessage(ws, raw)
     } catch (err) {
+      // Answer and keep the socket: one failed message must not drop the member (F4).
       this.log.error('do.message', err, { connId: this.att(ws)?.connId })
-      throw err
+      if (ws.readyState === WebSocket.OPEN) {
+        this.send(ws, { t: 'error', code: 'unavailable', msg: 'Something went wrong. Try again.' })
+      }
     }
   }
 
@@ -288,7 +293,7 @@ export class Room extends DurableObject<Env> {
     }
     // Busy rooms sweep from here so they never wait for the alarm.
     if (sweepDue(this.lastSweepAt, now, this.sweepIntervalMs(), true)) await this.sweep(now)
-    if (typeof raw !== 'string' || raw.length > LIMITS.frameBytes) {
+    if (typeof raw !== 'string' || utf8Over(raw, LIMITS.frameBytes)) {
       this.closeWs(ws, CLOSE.tooLarge, 'frame too large')
       return
     }
@@ -333,6 +338,7 @@ export class Room extends DurableObject<Env> {
         ws.serializeAttachment(a)
         return this.broadcastMember(a.memberId, 'update')
       case 'chat':
+        injectFault(this.env, 'message')
         return this.onChat(a, msg.text)
       case 'react':
         return this.broadcast({ t: 'react', from: a.memberId, e: msg.e, at: Date.now() })
@@ -705,7 +711,7 @@ export class Room extends DurableObject<Env> {
         ...this.playback,
         excused: this.playback.excused.filter((x) => x !== a.memberId),
       }
-      void this.ctx.storage.put('playback', this.playback)
+      runDetached(this.ctx.storage.put('playback', this.playback), this.log, 'do.detached')
     }
     a.sync = msg.sync
     a.drift = msg.d ?? null
@@ -827,8 +833,9 @@ export class Room extends DurableObject<Env> {
       waitTimeoutMs: testOverride(this.env, 'WAIT_TIMEOUT_MS', WAIT_TIMEOUT_MS),
       members: players.map((p) => ({ id: p.memberId!, status: p.status, since: p.statusSince })),
     })
-    if (d.kind === 'pause') void this.autoPause(d.waitingFor)
-    else if (d.kind === 'resume') void this.resumeFromWait('auto', d.excuse)
+    if (d.kind === 'pause') runDetached(this.autoPause(d.waitingFor), this.log, 'do.detached')
+    else if (d.kind === 'resume')
+      runDetached(this.resumeFromWait('auto', d.excuse), this.log, 'do.detached')
     else if (d.kind === 'update' && d.waitingFor.join() !== this.playback.waitingFor.join()) {
       this.playback.waitingFor = d.waitingFor
       this.broadcast({ t: 'state', state: this.publicState(), by: null, cause: 'auto_wait' })

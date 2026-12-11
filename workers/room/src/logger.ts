@@ -12,6 +12,7 @@ export type Where =
   | 'worker.route'
   | 'do.message'
   | 'do.alarm'
+  | 'do.detached'
   | 'lk.remove'
   | 'lk.close'
   | 'lk.update'
