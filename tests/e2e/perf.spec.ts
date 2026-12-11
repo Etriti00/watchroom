@@ -25,7 +25,8 @@ async function gate(name: string, r: PerfResult, check: () => void) {
   try {
     check()
   } catch (err) {
-    const trace = await r.saveTrace()
+    // A trace is a diagnostic: if recording it fails, the budget failure is still what is reported.
+    const trace = await r.saveTrace().catch((e: unknown) => `unavailable: ${String(e)}`)
     test.info().annotations.push({ type: `${name} trace`, description: trace })
     throw err
   }
