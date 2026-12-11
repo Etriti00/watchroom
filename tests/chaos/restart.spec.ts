@@ -112,6 +112,8 @@ test('an idle expiry alarm still fires after a restart', async () => {
   const info = await fetch(`${w.url}/v1/rooms/${roomId}`)
   expect(info.status).toBe(200)
   expect(await info.json()).toMatchObject({ memberCount: 0 })
+  // memberCount comes from memory, so this round trip makes it very likely, not certain, that the
+  // alarm was stored before the crash. A lost alarm fails below instead of passing wrongly.
   await w.restart()
   // Well before the 60 s sweep alarm, which would also end the room: this must be the idle alarm.
   await expect
@@ -147,14 +149,13 @@ test('J11: a test only override has no effect outside local', async () => {
     APP_ORIGINS: ORIGIN,
     RATE_LIMIT_SCALE: '100',
   })
-  // The party lookup allows a burst of 20 per address by default. With the override ignored,
-  // 30 lookups in a row must be rate limited.
+  // The party lookup allows a burst of 20 per address by default, refilling one a second. With
+  // the override ignored, 30 lookups in a row are rate limited; at scale 100 none would be.
   const statuses: number[] = []
   for (let i = 0; i < 30; i++) {
     statuses.push((await fetch(`${w.url}/v1/rooms/${'x'.repeat(22)}`)).status)
   }
   expect(statuses).toContain(429)
-  expect(statuses.indexOf(429)).toBeLessThanOrEqual(20)
 })
 
 test('J4: an idle room hibernates and wakes on the next message with its state intact', async () => {
