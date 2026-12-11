@@ -28,6 +28,8 @@ const HELLO = { t: 'hello', pv: [1, 1], client: { kind: 'web', ver: 'test', role
  * is about 1 ms, too short for any flood to matter; this is the window the attack targets.
  */
 const SLOW_HELLO_MS = 300
+/** About 60 per window over 12 windows, with headroom; a hard stop against a slow machine. */
+const MAX_ATTACK_SOCKETS = 1500
 
 test('J12: the host reconnects ten times while four sources keep the pending slots full', async () => {
   test.setTimeout(120_000)
@@ -45,48 +47,41 @@ test('J12: the host reconnects ten times while four sources keep the pending slo
   const hw = await host.hello('Host', { claim: claimToken })
 
   // The flood from the security review of #24: fresh upgrades from rotating networks, faster
-  // than one round trip, so each one evicts the oldest anonymous pending socket. Closed attacker
-  // sockets are dropped from the list (locally a server initiated close only reaches CLOSING).
-  const attackers = new Set<TestClient>()
-  let attacking = true
+  // than one round trip, so each one evicts the oldest anonymous pending socket. It runs only
+  // during each victim's pending window and is capped: locally a server initiated close never
+  // completes (the socket stays CLOSING), so an unbounded flood exhausts the host's sockets.
   let opened = 0
-  const loop = (async () => {
-    while (attacking) {
-      for (const c of attackers)
-        if (c.ws.readyState !== WebSocket.OPEN && c.ws.readyState !== WebSocket.CONNECTING)
-          attackers.delete(c)
-      attackers.add(socket(roomId, `x${opened++ % 16}`))
+  const flood = async (ms: number) => {
+    const end = Date.now() + ms
+    while (Date.now() < end && opened < MAX_ATTACK_SOCKETS) {
+      socket(roomId, `x${opened++ % 16}`)
       await new Promise((r) => setTimeout(r, 5))
     }
-  })()
+  }
+  await flood(100)
 
   // Control: a brand new joiner without a pass, as slow as the host below, is pushed out. This
   // shows the flood is strong enough to lock people out, and that the pass is what protects.
   const newcomer = socket(roomId, 'newcomer')
   await newcomer.open()
-  await new Promise((r) => setTimeout(r, SLOW_HELLO_MS))
+  await flood(SLOW_HELLO_MS)
   expect(newcomer.ws.readyState).not.toBe(WebSocket.OPEN)
 
-  try {
-    let token = hw.token!
-    for (let i = 0; i < 10; i++) {
-      proxy.severAll('rst')
-      // A returning member presents its pass when the socket opens, so the flood cannot push it
-      // out however long its hello takes.
-      const again = socket(roomId, 'host', proxy.url, wsProtocols(await memberPass(token)))
-      await again.open()
-      const openedBefore = opened
-      await new Promise((r) => setTimeout(r, SLOW_HELLO_MS))
-      // The flood really ran during this socket's pending window: more than the room limit.
-      expect(opened - openedBefore).toBeGreaterThan(8)
-      const w = await again.hello('Host', { token })
-      expect(w.memberId).toBe(hw.memberId)
-      expect(w.host).toBe(hw.memberId)
-      token = w.token ?? token
-    }
-  } finally {
-    attacking = false
-    await loop
+  let token = hw.token!
+  for (let i = 0; i < 10; i++) {
+    proxy.severAll('rst')
+    // A returning member presents its pass when the socket opens, so the flood cannot push it
+    // out however long its hello takes.
+    const again = socket(roomId, 'host', proxy.url, wsProtocols(await memberPass(token)))
+    await again.open()
+    const openedBefore = opened
+    await flood(SLOW_HELLO_MS)
+    // The flood really ran during this socket's pending window: more than the room limit.
+    expect(opened - openedBefore).toBeGreaterThan(8)
+    const w = await again.hello('Host', { token })
+    expect(w.memberId).toBe(hw.memberId)
+    expect(w.host).toBe(hw.memberId)
+    token = w.token ?? token
   }
   // The attack was real: attacker sockets were evicted throughout.
   const roomHash = workerLogLines().find((l) => l.requestId === requestId)?.roomHash

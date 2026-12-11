@@ -475,7 +475,7 @@ Tag `ext-v<semver>` produces, on a GitHub Release: `watchroom-<version>-chrome.z
 2. Scheduled probe to the live service: public protocol, its own creation code as a GitHub secret, no artifacts. The single probe job holds `contents: read` and `issues: write` at job level (permissions exist only at workflow and job level). This exposure is small because the job installs nothing, does a sparse checkout of one file, and runs only our dependency free script; splitting reporting into a second job would double the billed minutes (section 4.4).
 3. Release: a read only build job runs all dependency code; a read only verify job runs the policy check without installing anything; a separate publish job holds `contents: write`, installs nothing and runs no repository code (17m).
 
-### 8.2 Threat model update (to be merged into parent section 8 by PR 17j2)
+### 8.2 Threat model update (merged into parent section 8.2 by PR 17j2b)
 
 New or sharpened rows:
 

@@ -32,6 +32,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test:unit
       - run: pnpm build
+        env:
+          # Placeholder origins for the CSP; a deploy build passes the real ones (hardening 6.6).
+          APP_ORIGIN: https://watchroom.example
+          LIVEKIT_ORIGIN: https://livekit.watchroom.example
       - name: Extension and web bundle policy (manifest, scan, size budgets)
         env:
           WXT_APP_ORIGINS: https://watchroom.example

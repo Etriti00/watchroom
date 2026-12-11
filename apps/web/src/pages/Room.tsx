@@ -191,6 +191,7 @@ function LiveRoom({
     if (e.code === 'rate_limited') toast(m.tooFast, 'warning')
     else if (e.code === 'forbidden') toast(m.onlyHost, 'warning')
     else if (e.code === 'unavailable') toast(m.callUnavailable, 'warning')
+    else if (e.code === 'internal') toast(m.somethingWrong, 'warning')
   }, [snap.lastError, toast])
 
   // Host change announcements.

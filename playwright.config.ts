@@ -83,7 +83,13 @@ export default defineConfig({
         url: `http://127.0.0.1:${PORT}/health/live`,
         reuseExistingServer: false,
         // The E2E extension build trusts the test server.
-        env: { WXT_APP_ORIGINS: `http://127.0.0.1:${PORT}` },
+        env: {
+          WXT_APP_ORIGINS: `http://127.0.0.1:${PORT}`,
+          // The web build writes these into its CSP (hardening 6.6); http is allowed only here.
+          WEB_BUILD_TARGET: 'e2e',
+          APP_ORIGIN: `http://127.0.0.1:${PORT}`,
+          LIVEKIT_ORIGIN: 'http://127.0.0.1:7880',
+        },
         timeout: 120_000,
       },
 })
