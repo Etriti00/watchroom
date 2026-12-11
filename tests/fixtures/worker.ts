@@ -77,6 +77,11 @@ export class ManagedWorker {
     }
   }
 
+  /** Process id of the wrangler process (the runtime is one of its descendants). */
+  get pid(): number | undefined {
+    return this.child?.pid
+  }
+
   get url(): string {
     return `http://127.0.0.1:${this.port}`
   }

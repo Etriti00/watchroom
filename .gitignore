@@ -10,3 +10,4 @@ playwright-report
 .env
 *.log
 tests/fixtures/media
+load-report.json

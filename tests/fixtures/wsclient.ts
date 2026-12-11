@@ -18,6 +18,9 @@ export class TestClient {
   ws: WebSocket
   inbox: ServerMessage[] = []
   closed: { code: number } | null = null
+  /** Keep messages for `next()`. Long running load clients turn this off and use `onMessage`. */
+  record = true
+  onMessage: ((m: ServerMessage, at: number) => void) | null = null
   private waiters: Array<() => void> = []
 
   constructor(
@@ -31,7 +34,9 @@ export class TestClient {
     // Node's WebSocket (undici) accepts headers as a non standard option.
     this.ws = new WebSocket(url, { headers: { ...headers, origin } } as unknown as string[])
     this.ws.addEventListener('message', (e) => {
-      this.inbox.push(JSON.parse(String(e.data)) as ServerMessage)
+      const msg = JSON.parse(String(e.data)) as ServerMessage
+      this.onMessage?.(msg, performance.now())
+      if (this.record) this.inbox.push(msg)
       this.waiters.forEach((w) => w())
     })
     this.ws.addEventListener('close', (e) => {
