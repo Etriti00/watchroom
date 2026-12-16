@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'wxt'
 // Placeholder until the store listing fixes the id; the release policy check rejects it.
-import { PLACEHOLDER_GECKO_ID } from '../../scripts/lib/extension-policy'
+import { DATA_COLLECTION_REQUIRED, PLACEHOLDER_GECKO_ID } from '../../scripts/lib/extension-policy'
 
 // One version source: package.json. The release tag must equal it (scripts/release-version.ts).
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
@@ -35,8 +35,8 @@ export default defineConfig({
         id: process.env.WXT_GECKO_ID || PLACEHOLDER_GECKO_ID,
         // data_collection_permissions needs Firefox 140; the store linter warns without this.
         strict_min_version: '140.0',
-        // The extension collects and transmits no personal data (Firefox's required declaration).
-        data_collection_permissions: { required: ['none'] },
+        // Firefox's required declaration; the list and its reasoning live with the policy check.
+        data_collection_permissions: { required: [...DATA_COLLECTION_REQUIRED] },
       },
     },
   },

@@ -412,8 +412,9 @@ export class RoomClient {
     })
   }
 
-  status(s: PlayerStatus, sync: SyncStatus, d: number, rtt: number, mid?: string): void {
-    this.send({ t: 'status', s, sync, d, rtt, ...(mid ? { mid } : {}) })
+  // Never includes which title the local player shows: the room has no use for it (issue #30).
+  status(s: PlayerStatus, sync: SyncStatus, d: number, rtt: number): void {
+    this.send({ t: 'status', s, sync, d, rtt })
   }
 
   chat(text: string): void {

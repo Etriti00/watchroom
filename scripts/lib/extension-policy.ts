@@ -25,12 +25,32 @@ export interface Manifest {
   web_accessible_resources?: Array<{ matches?: string[]; use_dynamic_url?: boolean }>
   content_scripts?: ContentScript[]
   browser_specific_settings?: {
-    gecko?: { id?: string; data_collection_permissions?: { required?: string[] } }
+    gecko?: {
+      id?: string
+      data_collection_permissions?: { required?: string[]; optional?: unknown }
+    }
   }
 }
 
 /** The gecko id the config falls back to; a release must replace it (hardening 17m). */
 export const PLACEHOLDER_GECKO_ID = 'watchroom@watchroom.example'
+
+/**
+ * Firefox data collection categories the extension declares as required (issue #30), for what
+ * its background script sends the room server:
+ * - websiteActivity: play, pause and seek actions with positions, and the player's sync status;
+ * - browsingActivity: the shared title's canonical watch URL, content id and page title;
+ * - personalCommunications: party chat messages and reactions typed in the overlay.
+ * The display name is a nickname typed for the party, not an account identity, so it is not
+ * personallyIdentifyingInfo (owner decision). Nothing is optional: optional categories need a
+ * runtime consent request the extension does not make, so the check rejects them. Change this
+ * only together with the store privacy disclosures (docs/release/store_prep.md, hardening 17n).
+ */
+export const DATA_COLLECTION_REQUIRED: readonly string[] = [
+  'websiteActivity',
+  'browsingActivity',
+  'personalCommunications',
+]
 
 export interface ManifestContext {
   /** `SITE_MATCHES` from apps/extension/src/sites.ts, the single source of supported hosts. */
@@ -120,8 +140,15 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
     errors.push('browser_specific_settings.gecko is missing')
   } else {
     const required = gecko.data_collection_permissions?.required ?? []
-    if (required.length !== 1 || required[0] !== 'none')
-      errors.push('gecko data_collection_permissions.required must be exactly ["none"]')
+    // Sorted comparison: exact even if either list had duplicates.
+    const exact =
+      JSON.stringify([...required].sort()) === JSON.stringify([...DATA_COLLECTION_REQUIRED].sort())
+    if (!exact)
+      errors.push(
+        `gecko data_collection_permissions.required must be exactly ${JSON.stringify(DATA_COLLECTION_REQUIRED)}`,
+      )
+    if (gecko.data_collection_permissions?.optional !== undefined)
+      errors.push('gecko data_collection_permissions.optional must be absent')
     if (!gecko.id) errors.push('gecko id is missing')
     else if (ctx.release && gecko.id === PLACEHOLDER_GECKO_ID)
       errors.push('gecko id is the placeholder; set WXT_GECKO_ID for a release build')
