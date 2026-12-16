@@ -25,11 +25,24 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Install Chromium and ffmpeg (the test clip is generated)
+      # The clip is generated with ffmpeg, which comes from apt (89 packages) because the runner image
+      # lacks it. Cached by the generator's hash, so ffmpeg installs only when the generator changes.
+      - name: Restore the generated test clip
+        id: clip
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tests/fixtures/media/clip.webm
+          key: test-clip-${{ runner.os }}-${{ hashFiles('tests/global-setup.ts') }}
+      - name: Install Chromium, and ffmpeg when the clip must be generated
+        # Own limit: a slow apt mirror must fail fast, not consume the run (issue #31).
         timeout-minutes: 6
+        env:
+          NEED_FFMPEG: ${{ steps.clip.outputs.cache-hit != 'true' }}
         run: |
           .github/scripts/install-chromium.sh
-          command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          if [ "$NEED_FFMPEG" = true ]; then
+            command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          fi
       - name: Local Worker settings (dev placeholders only, no secrets)
         run: cp .dev.vars.example workers/room/.dev.vars
       - run: pnpm exec playwright test --project perf --no-deps
