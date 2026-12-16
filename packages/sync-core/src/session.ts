@@ -204,6 +204,8 @@ export class SyncSession {
     const action = this.drift.step(this.player.getPosition(), this.expectedNow(), now)
     if (action.kind === 'rate') this.player.setRate(action.rate)
     else if (action.kind === 'seek') {
+      // Leave any correction rate behind: the controller now expects rate 1.
+      this.player.setRate(1)
       this.markOwn(null)
       this.settleUntil = now + SETTLE_AFTER_COMMAND_MS
       const t0 = this.ports.now()

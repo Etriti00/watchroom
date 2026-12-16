@@ -184,6 +184,26 @@ export function lineFitSync(a: Sample[], b: Sample[]) {
   }
 }
 
+/**
+ * How far B's video is ahead of A's, in ms, from currentTime against the shared wall clock.
+ * Unlike frame callbacks, which snap to the display's vsync and so read a few ms as 0 or 16.7,
+ * currentTime is precise to the millisecond. Both pages must be playing at rate 1.
+ */
+export async function currentTimeOffset(a: Page, b: Page): Promise<number> {
+  const line = (p: Page) =>
+    p.evaluate(async () => {
+      const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
+      const xs: number[] = []
+      for (let i = 0; i < 100; i++) {
+        await new Promise((r) => setTimeout(r, 10))
+        xs.push(v.currentTime * 1000 - (performance.timeOrigin + performance.now()))
+      }
+      return xs.sort((x, y) => x - y)[50]!
+    })
+  const [la, lb] = await Promise.all([line(a), line(b)])
+  return lb - la
+}
+
 /** p95 absolute offset between two players, interpolating B at A's sample times. */
 export function offsetP95(
   a: Array<{ t: number; pos: number }>,
