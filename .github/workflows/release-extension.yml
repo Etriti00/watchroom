@@ -8,8 +8,9 @@ name: Release extension
 #
 # Untrusted values (the tag name) reach scripts only through env and are validated by
 # scripts/release-version.ts before use; nothing is interpolated with ${{ }} inside run blocks.
-# The tag ruleset restricting who may create ext-v* tags is the real control against a hostile
-# tag (hardening 8.2): for a tag push GitHub runs the workflow file from the tagged commit.
+# Who may push ext-v* tags is the real control against a hostile tag (hardening 8.2): for a tag
+# push GitHub runs the workflow file from the tagged commit. On the free plan a private repository
+# has no tag rulesets, so that control is sole write access (docs/ops/owner_checklist.md).
 on:
   push:
     tags: ['ext-v*']

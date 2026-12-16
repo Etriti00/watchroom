@@ -38,3 +38,7 @@ A release job that both runs dependency code (install, build, zip) and holds a w
 * A tag with a wrong version, an unexpected shape, a missing `APP_ORIGIN`, or a commit outside main fails before any install or artifact is published.
 * Budgets must be raised deliberately in a PR with a reason; this is the point.
 * Zip level hashes may differ between builds because of archive metadata; the reproducibility check therefore compares file contents.
+
+## Amendment (2026-12-16, hardening 17n)
+
+GitHub refuses rulesets and branch protection for a private repository on the free plan ("Upgrade to GitHub Pro or make this repository public"). Until the plan changes, the control against a hostile tag is that only the owner's account has write access and there are no deploy keys. `docs/ops/owner_checklist.md` gives the check, and the ruleset to create after an upgrade or a switch to public. The Firefox data collection declaration `none` was found to be wrong; its replacement is settled in issue #30.

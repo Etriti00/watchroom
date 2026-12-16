@@ -680,7 +680,7 @@ Each PR is independently mergeable, under about 400 changed lines where possible
 | 14 | `feat(extension)`: YouTube adapter, ad detection, fine rate probe | |
 | 15 | `feat(extension)`: Netflix adapter with main world bridge and M7375 safe seek | Manual verification doc |
 | 16 | `feat(extension)`: Disney+, Prime Video, Hulu, Max, Crunchyroll adapters (one PR each) | Each with fixture and manual checklist entry |
-| 17 | `chore`: hardening: load test, chaos tests (drops, evictions), performance traces, security review and threat model update, alerts and synthetic probe, store prep notes, release pipeline for extension zips | |
+| 17 | `chore`: hardening: load test, chaos tests (drops, evictions), performance traces, security review and threat model update, alerts and synthetic probe, store prep notes, release pipeline for extension zips | Done as 17a to 17n (`2026-12-10-hardening-design.md`) |
 
 Suggested milestones: after PR 9, friends can already watch pasted URLs with chat; after PR 12 to 15, DRM sites work; after PR 17, ready for a wider private audience.
 
