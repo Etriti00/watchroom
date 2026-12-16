@@ -7,8 +7,9 @@ export interface DriftConfig {
   ignoreBelowMs: number
   /**
    * Start threshold floor, and the fallback settle band. A correction normally runs until the
-   * drift crosses zero (issue #37); it stops inside this band only after `settleFallbackMs`, so a
-   * player that ignores playbackRate is not corrected forever.
+   * drift crosses zero inside this band (issue #37), or after `settleFallbackMs` anywhere inside
+   * it, so a player that ignores playbackRate and sits within the band is not corrected forever.
+   * One stuck farther off is still corrected, as before.
    */
   settleBelowMs: number
   settleFallbackMs: number
@@ -70,7 +71,11 @@ export class DriftController {
   private lossEstimate = 0
   private lossLearned = false
   private rate = 1
-  /** Direction of the correction in flight: -1 while drift is negative and rising, else 1. */
+  /**
+   * Sign of the start adjustment: 1 while the correction slows the player down, -1 while it speeds
+   * it up. It can disagree with the drift's sign: a viewer ahead by less than the learned rate
+   * start loss is aimed back up (issue #2).
+   */
   private towards = 0
   private correctingSince = 0
   /** The drift, rate and time of a start from rate 1, until the next tick measures it. */
@@ -136,10 +141,11 @@ export class DriftController {
       return this.start(drift, now)
     }
     // Stop once the drift has crossed zero, not at the edge of the 15 ms band, where a viewer
-    // coming from one side used to rest for good (issue #37). The raw sample decides: the median
-    // lags about a tick and overshot by 3 ms. A noisy sample can only stop it early, within the
-    // noise, and a drift that is really left restarts the correction past the start threshold.
-    const crossed = raw === 0 || Math.sign(raw) !== this.towards
+    // coming from one side used to rest for good (issue #37). The raw sample says when it crossed:
+    // the median lags about a tick and overshot by 3 ms. The median must also be inside the band,
+    // so one outlier reading cannot stop a correction that is still far off (review of #40).
+    const crossed = (raw === 0 || Math.sign(raw) !== this.towards) && abs < this.cfg.settleBelowMs
+    // Wall time since the start, ticks the session skipped (buffering, ads) included.
     const stuck = now - this.correctingSince >= this.cfg.settleFallbackMs
     if (crossed || (stuck && abs < this.cfg.settleBelowMs)) return this.setRate(1, false)
     // Proportional, but never so gentle that the drift creeps toward zero without reaching it.
