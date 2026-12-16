@@ -44,10 +44,25 @@ jobs:
           LOAD_ROOMS: ${{ inputs.rooms }}
           LOAD_MEMBERS: ${{ inputs.members }}
           LOAD_SECONDS: ${{ inputs.seconds }}
+      # The summary outlives the artifact, so calibration numbers survive its short retention.
+      - name: Latency summary
+        if: always() && hashFiles('load-report.json') != ''
+        run: |
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("load-report.json", "utf8"));
+            const c = r.config ?? {};
+            const rows = Object.entries(r.scenarios ?? {}).map(([name, s]) => {
+              const l = s.latency ?? {};
+              return `| ${name} | ${l.p50 ?? "-"} | ${l.p95 ?? "-"} | ${l.p99 ?? "-"} | ${l.max ?? "-"} |`;
+            });
+            console.log(`### Fan out latency (ms), ${c.rooms} rooms x ${c.members} members, ${c.seconds} s\n`);
+            console.log("| scenario | p50 | p95 | p99 | max |\n|---|---|---|---|---|");
+            console.log(rows.join("\n"));
+          ' >> "$GITHUB_STEP_SUMMARY"
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: load-report
           path: load-report.json
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
