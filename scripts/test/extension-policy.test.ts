@@ -37,7 +37,7 @@ function good(): Manifest {
     browser_specific_settings: {
       gecko: {
         id: PLACEHOLDER_GECKO_ID,
-        data_collection_permissions: { required: ['websiteActivity'] },
+        data_collection_permissions: { required: [...DATA_COLLECTION_REQUIRED] },
       },
     },
   }
@@ -126,7 +126,7 @@ describe('checkManifest', () => {
 })
 
 describe('checkManifest for Firefox builds (hardening 17m)', () => {
-  const firefox = (id: string, required = ['websiteActivity']): Manifest => ({
+  const firefox = (id: string, required = [...DATA_COLLECTION_REQUIRED]): Manifest => ({
     ...good(),
     browser_specific_settings: { gecko: { id, data_collection_permissions: { required } } },
   })
@@ -142,13 +142,26 @@ describe('checkManifest for Firefox builds (hardening 17m)', () => {
     expect(checkManifest(firefox('watchroom@real.example'), { ...ctx, release: true })).toEqual([])
   })
 
-  it('declares exactly the website activity the room server receives (issue #30)', () => {
-    expect(DATA_COLLECTION_REQUIRED).toEqual(['websiteActivity'])
+  it('declares exactly what the room server receives (issue #30)', () => {
+    expect(DATA_COLLECTION_REQUIRED).toEqual([
+      'websiteActivity',
+      'browsingActivity',
+      'personalCommunications',
+    ])
+    // Order does not matter; anything else does.
+    expect(
+      checkManifest(
+        firefox('a@b.example', ['personalCommunications', 'websiteActivity', 'browsingActivity']),
+        ctx,
+      ),
+    ).toEqual([])
     for (const wrong of [
       ['none'],
-      ['personallyIdentifyingInfo'],
-      ['websiteActivity', 'none'],
-      ['websiteActivity', 'websiteActivity'],
+      ['websiteActivity'],
+      ['websiteActivity', 'browsingActivity'],
+      [...DATA_COLLECTION_REQUIRED, 'none'],
+      [...DATA_COLLECTION_REQUIRED, 'personallyIdentifyingInfo'],
+      ['websiteActivity', 'websiteActivity', 'browsingActivity'],
       [],
     ])
       expect(checkManifest(firefox('a@b.example', wrong), ctx)).toEqual([
@@ -171,10 +184,18 @@ describe('checkManifest for Firefox builds (hardening 17m)', () => {
       ])
   })
 
+  it('rejects optional categories, which would need a runtime consent request', () => {
+    const m = firefox('a@b.example')
+    m.browser_specific_settings!.gecko!.data_collection_permissions!.optional = [
+      'technicalAndInteraction',
+    ]
+    expect(checkManifest(m, ctx)).toEqual([expect.stringMatching(/optional must be absent/)])
+  })
+
   it('rejects a gecko block without an id', () => {
     const m = good()
     m.browser_specific_settings = {
-      gecko: { data_collection_permissions: { required: ['websiteActivity'] } },
+      gecko: { data_collection_permissions: { required: [...DATA_COLLECTION_REQUIRED] } },
     }
     expect(checkManifest(m, ctx)).toEqual([expect.stringMatching(/gecko id is missing/)])
   })

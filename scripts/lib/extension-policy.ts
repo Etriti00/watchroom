@@ -25,7 +25,10 @@ export interface Manifest {
   web_accessible_resources?: Array<{ matches?: string[]; use_dynamic_url?: boolean }>
   content_scripts?: ContentScript[]
   browser_specific_settings?: {
-    gecko?: { id?: string; data_collection_permissions?: { required?: string[] } }
+    gecko?: {
+      id?: string
+      data_collection_permissions?: { required?: string[]; optional?: unknown }
+    }
   }
 }
 
@@ -33,13 +36,21 @@ export interface Manifest {
 export const PLACEHOLDER_GECKO_ID = 'watchroom@watchroom.example'
 
 /**
- * Firefox data collection categories the extension declares as required (issue #30). Its
- * background script sends the room server which title is playing and the playback position and
- * controls: website activity. The display name is a nickname typed for the party, not an account
- * identity. Change this only together with the store privacy disclosures
- * (docs/release/store_prep.md).
+ * Firefox data collection categories the extension declares as required (issue #30), for what
+ * its background script sends the room server:
+ * - websiteActivity: play, pause and seek actions with positions, and the player's sync status;
+ * - browsingActivity: the shared title's canonical watch URL, content id and page title;
+ * - personalCommunications: party chat messages and reactions typed in the overlay.
+ * The display name is a nickname typed for the party, not an account identity, so it is not
+ * personallyIdentifyingInfo (owner decision). Nothing is optional: optional categories need a
+ * runtime consent request the extension does not make, so the check rejects them. Change this
+ * only together with the store privacy disclosures (docs/release/store_prep.md, hardening 17n).
  */
-export const DATA_COLLECTION_REQUIRED: readonly string[] = ['websiteActivity']
+export const DATA_COLLECTION_REQUIRED: readonly string[] = [
+  'websiteActivity',
+  'browsingActivity',
+  'personalCommunications',
+]
 
 export interface ManifestContext {
   /** `SITE_MATCHES` from apps/extension/src/sites.ts, the single source of supported hosts. */
@@ -129,13 +140,15 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
     errors.push('browser_specific_settings.gecko is missing')
   } else {
     const required = gecko.data_collection_permissions?.required ?? []
+    // Sorted comparison: exact even if either list had duplicates.
     const exact =
-      required.length === DATA_COLLECTION_REQUIRED.length &&
-      DATA_COLLECTION_REQUIRED.every((c) => required.includes(c))
+      JSON.stringify([...required].sort()) === JSON.stringify([...DATA_COLLECTION_REQUIRED].sort())
     if (!exact)
       errors.push(
         `gecko data_collection_permissions.required must be exactly ${JSON.stringify(DATA_COLLECTION_REQUIRED)}`,
       )
+    if (gecko.data_collection_permissions?.optional !== undefined)
+      errors.push('gecko data_collection_permissions.optional must be absent')
     if (!gecko.id) errors.push('gecko id is missing')
     else if (ctx.release && gecko.id === PLACEHOLDER_GECKO_ID)
       errors.push('gecko id is the placeholder; set WXT_GECKO_ID for a release build')

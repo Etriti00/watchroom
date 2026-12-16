@@ -7,8 +7,6 @@ export * from './html5-adapter.js'
 export interface BindOptions {
   onBlocked?: () => void
   onAutoplayBlocked?: () => void
-  /** Media id the local player is showing, reported with status. */
-  mediaId?: () => string | undefined
 }
 
 /** Connect a player adapter to a room: apply every authoritative state, report status. */
@@ -22,7 +20,7 @@ export function bindPlayer(client: RoomClient, adapter: PlayerAdapter, opts: Bin
     }),
     canControl: () => client.canControl,
     sendControl: (a, p) => client.control(a, p),
-    sendStatus: (s, sync, d, rtt) => client.status(s, sync, d, rtt, opts.mediaId?.()),
+    sendStatus: (s, sync, d, rtt) => client.status(s, sync, d, rtt),
     onBlocked: () => opts.onBlocked?.(),
     onAutoplayBlocked: () => opts.onAutoplayBlocked?.(),
     setTimeout: (cb, ms) => setTimeout(cb, ms),
