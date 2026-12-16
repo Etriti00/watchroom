@@ -389,7 +389,8 @@ describe('DriftController and the rate start loss (issue #2)', () => {
       drift += (rate - 1) * TICK
     }
     expect({ starts, correcting: d.isCorrecting }).toEqual({ starts: 0, correcting: false })
-    expect(Math.abs(drift)).toBeLessThan(3)
+    // Within settleNearMs (4) plus one tick of the final approach: near zero, not the 15 ms edge.
+    expect(Math.abs(drift)).toBeLessThan(4.5)
   })
   it('leaves a viewer behind by less than 15 ms plus the loss alone', () => {
     const { d } = sim(25, 60)
@@ -437,7 +438,7 @@ describe('DriftController and the rate start loss (issue #2)', () => {
         settled: true,
       })
       // Corrected viewers end near zero, not at the edge of the 15 ms band (issue #37).
-      expect(Math.abs(drift)).toBeLessThan(start === -20 ? 21 : 3)
+      expect(Math.abs(drift)).toBeLessThan(start === -20 ? 21 : 4.5)
     }
   })
   it('does not learn across a reset or a long gap', () => {
@@ -525,16 +526,61 @@ describe('DriftController settles near zero (issue #37)', () => {
     d.reset()
     let drift = -45
     let rate = 1
+    let starts = 0
     let t = 100_000
     for (let k = 0; k < 40; k++, t += TICK) {
       const reading = k === 3 ? 5 : drift
       const a = d.step(1000 + reading, 1000, t)
       if (a.kind === 'rate') {
-        if (Math.abs(rate - 1) <= 0.001 && Math.abs(a.rate - 1) > 0.001) drift -= 25 // rate start loss
+        if (Math.abs(rate - 1) <= 0.001 && Math.abs(a.rate - 1) > 0.001) {
+          drift -= 25 // rate start loss
+          starts++
+        }
         rate = a.rate
       }
       drift += (rate - 1) * TICK
     }
     expect(Math.abs(drift)).toBeLessThan(5)
+    expect(starts).toBe(1)
+  })
+})
+
+describe('DriftController with a player that only shows whole video frames (issue #37, J1 on #40)', () => {
+  const FRAME = 16.667
+  const TICK = 333
+  /** A 60 fps player: readings lag the true position by up to one frame; leaving rate 1 costs 25 ms. */
+  function run(start: number, phase: number, seed: number) {
+    let x = (seed * 7919 + 104_729) % 2147483647
+    const draw = () => (x = (x * 16807) % 2147483647) / 2147483647
+    for (let i = 0; i < 5; i++) draw()
+    const d = new DriftController('continuous')
+    let drift = start
+    let rate = 1
+    let restarts = 0
+    let settled = false
+    for (let k = 0; k < 60; k++) {
+      const shown = Math.floor((1000 + drift - phase) / FRAME) * FRAME + phase
+      const a = d.step(shown + (draw() - 0.5) * 2, 1000, k * TICK)
+      if (a.kind === 'rate') {
+        if (rate === 1 && a.rate !== 1) {
+          if (settled) restarts++
+          drift -= 25
+        }
+        rate = a.rate
+      }
+      drift += (rate - 1) * TICK
+      if (k > 0 && !d.isCorrecting) settled = true
+    }
+    return { restarts, drift }
+  }
+  it('settles once and does not hunt around the band edge', () => {
+    const bad: unknown[] = []
+    for (const start of [-60, -90])
+      for (let phase = 0; phase < FRAME; phase += 1.1)
+        for (let seed = 1; seed <= 5; seed++) {
+          const r = run(start, phase, seed)
+          if (r.restarts > 0) bad.push({ start, phase: +phase.toFixed(1), seed, ...r })
+        }
+    expect(bad).toEqual([])
   })
 })

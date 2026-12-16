@@ -13,6 +13,12 @@ export interface DriftConfig {
    */
   settleBelowMs: number
   settleFallbackMs: number
+  /**
+   * Readings this close to zero also end a correction. A player shows whole frames (about 17 ms
+   * at 60 fps), so its reading can stay on one side until a frame past the real crossing and
+   * then land at the band edge, right under the next start threshold (J1 on #40).
+   */
+  settleNearMs: number
   hardSeekMs: number
   rateSpan: number
   rateGainMs: number
@@ -36,6 +42,7 @@ export const DEFAULT_DRIFT: DriftConfig = {
   ignoreBelowMs: 40,
   settleBelowMs: 15,
   settleFallbackMs: 6000,
+  settleNearMs: 4,
   hardSeekMs: 1500,
   rateSpan: 0.05,
   rateGainMs: 1000,
@@ -144,7 +151,9 @@ export class DriftController {
     // coming from one side used to rest for good (issue #37). The raw sample says when it crossed:
     // the median lags about a tick and overshot by 3 ms. The median must also be inside the band,
     // so one outlier reading cannot stop a correction that is still far off (review of #40).
-    const crossed = (raw === 0 || Math.sign(raw) !== this.towards) && abs < this.cfg.settleBelowMs
+    const near = Math.abs(raw) < this.cfg.settleNearMs && abs < this.cfg.settleNearMs
+    const crossed =
+      (raw === 0 || Math.sign(raw) !== this.towards || near) && abs < this.cfg.settleBelowMs
     // Wall time since the start, ticks the session skipped (buffering, ads) included.
     const stuck = now - this.correctingSince >= this.cfg.settleFallbackMs
     if (crossed || (stuck && abs < this.cfg.settleBelowMs)) return this.setRate(1, false)
