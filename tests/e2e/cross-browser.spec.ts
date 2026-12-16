@@ -20,9 +20,12 @@ test.describe('mixed browser party', () => {
     'a Chromium viewer and a Firefox viewer stay in sync',
     { tag: '@perf' },
     async ({ browser, baseURL }) => {
-      const host = await newPerson(browser, 'Alex')
       const ff = await firefox.launch({
         firefoxUserPrefs: { 'media.autoplay.default': 0, 'media.autoplay.blocking_policy': 0 },
+      })
+      const host = await newPerson(browser, 'Alex').catch(async (e: unknown) => {
+        await ff.close()
+        throw e
       })
       try {
         // The test runner applies the project's options here too, and Firefox has no clipboard
@@ -72,8 +75,8 @@ test.describe('mixed browser party', () => {
         await guest.keyboard.press('Space')
         await expect(hv).toHaveJSProperty('paused', true)
       } finally {
-        await host.ctx.close()
-        await ff.close()
+        // Both, even if one close throws.
+        await Promise.allSettled([host.ctx.close(), ff.close()])
       }
     },
   )

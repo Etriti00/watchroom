@@ -25,13 +25,18 @@ install_deps() {
 
 cache="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 mapfile -t binaries < <(find "$cache" -type f \( -name chrome -o -name chrome-headless-shell \
-  -o -name firefox-bin -o -name '*.so' \))
+  -o -name firefox -o -name '*.so' \))
 if [ "${#binaries[@]}" -eq 0 ]; then
   install_deps "No browser binary found under $cache"
   exit 0
 fi
 
-report=$(ldd "${binaries[@]}" 2>/dev/null || true)
+# Each file is checked with its own folder on the library path, as Playwright's own check does:
+# Firefox ships libraries (its NSS among them) next to its binary, which plain ldd does not see,
+# so it reported them missing and ran apt on every job.
+report=$(for f in "${binaries[@]}"; do
+  LD_LIBRARY_PATH="$(dirname "$f")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$f" 2>/dev/null || true
+done)
 if [ -z "$report" ]; then
   install_deps 'ldd printed nothing'
   exit 0
