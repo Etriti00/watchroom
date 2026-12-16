@@ -66,7 +66,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     container:
-      image: semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
+      # Pulled through Google's Docker Hub mirror: anonymous Docker Hub pulls from the shared runner
+      # addresses get rate limited (429) for hours. The digest pins the exact image, and Docker
+      # verifies it, so the mirror can only fail a pull, never change what runs. The mirror
+      # serves only images it has cached: if a new digest is missing there, pull it once from
+      # docker.io (or the publisher's own registry) and retry. See ADR 0015.
+      image: mirror.gcr.io/semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
