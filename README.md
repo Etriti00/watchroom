@@ -32,10 +32,9 @@ Store builds need the app's origin: `WXT_APP_ORIGINS=https://your.domain pnpm --
 ## Extension release
 
 1. Set `version` in `apps/extension/package.json`, merge it to `main`.
-2. Tag that commit `ext-v<version>` and push the tag. `.github/workflows/release-extension.yml` checks that the tag has the right shape, is on `main` and matches the version, builds the Chrome and Firefox zips plus a sources zip, checks the extracted zips against the release policy, and publishes a GitHub release with `SHA256SUMS`.
-3. Repository variables: `APP_ORIGIN` (required for a release) and `EXTENSION_GECKO_ID` (the Firefox add-on id; the placeholder fails a release). Restrict who may create `ext-v*` tags with a tag ruleset.
-
-Pull requests that touch the extension run the same pipeline as a dry run, without publishing.
+2. Tag that commit `ext-v<version>` and push the tag. `.github/workflows/release-extension.yml` checks that the tag has the right shape, is on `main` and matches the version, builds the Chrome and Firefox zips plus a sources zip, checks the extracted zips against the release policy in a separate job, and publishes a GitHub release with `SHA256SUMS`.
+3. Repository variables: `APP_ORIGIN` (required for a release) and `EXTENSION_GECKO_ID` (the Firefox add-on id; the placeholder fails a release). Protect `ext-v*` tags with a tag ruleset that restricts creation and also blocks updates and deletions, so a published tag can never be moved to another commit. Turning on immutable releases in the repository settings adds the same guarantee for the release files.
+4. Pull requests that touch the extension, and manual runs, are dry runs: they build and check the zips but upload no artifact, so they use no Actions storage.
 
 ## Web build
 

@@ -1,8 +1,10 @@
 name: Release extension
 
-# Builds, checks and publishes the extension zips (hardening 7.6, 17m). A tag ext-vX.Y.Z on main
-# publishes a GitHub release; a pull request touching the extension or this pipeline, or a manual
-# run, is a dry run that stops after verify and keeps the artifact.
+# Builds, checks and publishes the extension zips (hardening 7.6, 17m). A pushed tag ext-vX.Y.Z on
+# main publishes a GitHub release: build uploads the zips, verify checks them in a fresh job, and
+# publish releases them. A pull request touching the extension or this pipeline, or a manual run
+# (even on a tag ref), is a dry run: build checks its own zips and uploads nothing, so dry runs use
+# no artifact storage.
 #
 # Untrusted values (the tag name) reach scripts only through env and are validated by
 # scripts/release-version.ts before use; nothing is interpolated with ${{ }} inside run blocks.
@@ -18,7 +20,11 @@ on:
       - packages/**
       - scripts/check-extension.ts
       - scripts/release-version.ts
-      - scripts/lib/extension-policy.ts
+      - scripts/verify-extension-zips.sh
+      - scripts/lib/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
   workflow_dispatch:
 
 permissions: {}
@@ -36,7 +42,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     env:
-      IS_TAG: ${{ github.ref_type == 'tag' }}
+      IS_RELEASE: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +56,7 @@ jobs:
           package-manager-cache: false
       # Before any install: a mistaken tag must never run dependency code.
       - name: Validate the tag and that it is on main
-        if: env.IS_TAG == 'true'
+        if: env.IS_RELEASE == 'true'
         run: |
           node scripts/release-version.ts shape "$TAG" > /dev/null
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
@@ -62,7 +68,7 @@ jobs:
       - name: Version
         id: version
         run: |
-          if [ "$IS_TAG" = true ]; then
+          if [ "$IS_RELEASE" = true ]; then
             version=$(node scripts/release-version.ts match "$TAG")
           else
             version=$(node -p "require('./apps/extension/package.json').version")
@@ -75,7 +81,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ -z "$APP_ORIGIN" ]; then
-            if [ "$IS_TAG" = true ]; then
+            if [ "$IS_RELEASE" = true ]; then
               echo '::error::set the repository variable APP_ORIGIN before releasing'
               exit 1
             fi
@@ -90,18 +96,31 @@ jobs:
           mkdir "$RUNNER_TEMP/chrome-zip"
           unzip -q ".output/watchroom-$VERSION-chrome.zip" -d "$RUNNER_TEMP/chrome-zip"
           diff -r "$RUNNER_TEMP/chrome-zip" .output/chrome-mv3
-          # File level reproducibility: a second build must produce identical files.
-          mv .output/chrome-mv3 "$RUNNER_TEMP/chrome-first"
-          pnpm exec wxt build
-          (cd "$RUNNER_TEMP/chrome-first" && find . -type f -exec sha256sum {} + | sort -k2) > "$RUNNER_TEMP/first.sums"
-          (cd .output/chrome-mv3 && find . -type f -exec sha256sum {} + | sort -k2) > "$RUNNER_TEMP/second.sums"
-          if diff -q "$RUNNER_TEMP/first.sums" "$RUNNER_TEMP/second.sums" > /dev/null; then
-            echo 'Reproducible: two Chromium builds produced identical files.' >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'Not reproducible: two Chromium builds differ:' >> "$GITHUB_STEP_SUMMARY"
-            diff "$RUNNER_TEMP/first.sums" "$RUNNER_TEMP/second.sums" >> "$GITHUB_STEP_SUMMARY" || true
-          fi
+          # File level reproducibility: a second build of each browser must produce identical files.
+          for target in chrome-mv3:chrome firefox-mv3:firefox; do
+            out=${target%%:*} browser=${target#*:}
+            mv ".output/$out" "$RUNNER_TEMP/$out-first"
+            pnpm exec wxt build -b "$browser"
+            (cd "$RUNNER_TEMP/$out-first" && find . -type f -exec sha256sum {} + | sort -k2) > "$RUNNER_TEMP/$out-first.sums"
+            (cd ".output/$out" && find . -type f -exec sha256sum {} + | sort -k2) > "$RUNNER_TEMP/$out-second.sums"
+            if diff -q "$RUNNER_TEMP/$out-first.sums" "$RUNNER_TEMP/$out-second.sums" > /dev/null; then
+              echo "Reproducible: two $browser builds produced identical files." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Not reproducible: two $browser builds differ:" >> "$GITHUB_STEP_SUMMARY"
+              diff "$RUNNER_TEMP/$out-first.sums" "$RUNNER_TEMP/$out-second.sums" >> "$GITHUB_STEP_SUMMARY" || true
+            fi
+          done
+      # A dry run checks its zips here instead of in verify, so it needs no artifact.
+      - name: Dry run, check the extracted zips against the policy
+        if: env.IS_RELEASE != 'true'
+        env:
+          APP_ORIGIN: ${{ vars.APP_ORIGIN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          export WXT_APP_ORIGINS="${APP_ORIGIN:-https://watchroom.example}"
+          scripts/verify-extension-zips.sh apps/extension/.output "$VERSION" "$RUNNER_TEMP"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.IS_RELEASE == 'true'
         with:
           name: extension-zips
           path: |
@@ -109,16 +128,17 @@ jobs:
             apps/extension/.output/watchroom-${{ steps.version.outputs.version }}-firefox.zip
             apps/extension/.output/watchroom-${{ steps.version.outputs.version }}-sources.zip
           if-no-files-found: error
-          retention-days: 30
+          # publish runs minutes later in the same run; a day keeps storage use negligible.
+          retention-days: 1
 
   verify:
     needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     env:
-      IS_TAG: ${{ github.ref_type == 'tag' }}
       VERSION: ${{ needs.build.outputs.version }}
     steps:
       # The policy check uses only Node built ins, so it runs without installing anything, apart
@@ -138,19 +158,12 @@ jobs:
         env:
           APP_ORIGIN: ${{ vars.APP_ORIGIN }}
         run: |
-          export WXT_APP_ORIGINS="${APP_ORIGIN:-https://watchroom.example}"
-          release=''
-          if [ "$IS_TAG" = true ]; then release=--release; fi
-          for browser in chrome firefox; do
-            dir="$RUNNER_TEMP/unpacked-$browser"
-            mkdir "$dir"
-            unzip -q "$RUNNER_TEMP/zips/watchroom-$VERSION-$browser.zip" -d "$dir"
-            node scripts/check-extension.ts extension "$dir" $release
-          done
+          export WXT_APP_ORIGINS="$APP_ORIGIN"
+          scripts/verify-extension-zips.sh "$RUNNER_TEMP/zips" "$VERSION" "$RUNNER_TEMP" --release
 
   publish:
     needs: [build, verify]
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -171,6 +184,11 @@ jobs:
           cd "$RUNNER_TEMP/zips"
           # VERSION came from the validated tag; the names are fixed, never globbed from the artifact.
           case "$VERSION" in *[!0-9.]* | '') echo '::error::bad version'; exit 1 ;; esac
+          # Checked again here in plain shell: build ran dependency code after its own check.
+          if [ "$TAG" != "ext-v$VERSION" ]; then
+            echo '::error::the version from build does not match the tag'
+            exit 1
+          fi
           chrome="watchroom-$VERSION-chrome.zip"
           firefox="watchroom-$VERSION-firefox.zip"
           sources="watchroom-$VERSION-sources.zip"
@@ -181,6 +199,7 @@ jobs:
             exit 1
           fi
           sha256sum -- "$chrome" "$firefox" "$sources" > SHA256SUMS
-          gh release create "$TAG" --title "Extension $VERSION" \
+          # --verify-tag: never let gh create the tag (at main's head) if it was deleted meanwhile.
+          gh release create "$TAG" --verify-tag --title "Extension $VERSION" \
             --notes 'Store zips, Firefox sources and SHA256SUMS.' \
             -- "$chrome" "$firefox" "$sources" SHA256SUMS
