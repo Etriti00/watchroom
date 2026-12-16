@@ -80,7 +80,6 @@ function useBoundPlayer(
       const bound = bindPlayer(client, active.adapter, {
         onBlocked: () => toast(m.onlyHost, 'warning'),
         onAutoplayBlocked: () => setNeedsClick(true),
-        mediaId: () => client.getSnapshot().playback.mediaId ?? undefined,
       })
       unlockRef.current = () => bound.session.unlock()
       onPlayer(active)

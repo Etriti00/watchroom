@@ -163,6 +163,7 @@ export const ClientMessage = z.discriminatedUnion('t', [
     sync: SyncStatus,
     d: z.number().finite().optional(),
     rtt: z.number().finite().min(0).optional(),
+    // No longer sent (issue #30); still accepted so older extension builds can connect.
     mid: MediaId.optional(),
   }),
   z.strictObject({ t: z.literal('voice'), mic: z.boolean(), cam: z.boolean() }),

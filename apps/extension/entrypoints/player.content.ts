@@ -138,13 +138,12 @@ export default defineContentScript({
         if (matches && !bound) {
           bound = bindPlayer(c, adapter, {
             onBlocked: () => ov.setStatus('Host controls playback', true),
-            mediaId: () => currentMedia()?.mediaId,
           })
         } else if (!matches && bound) {
           bound.dispose()
           bound = null
         }
-        if (!matches) c.status('wrong_title', 'in_sync', 0, Math.round(c.clock.rtt), mine?.mediaId)
+        if (!matches) c.status('wrong_title', 'in_sync', 0, Math.round(c.clock.rtt))
       }
 
       c.subscribe(() => {
