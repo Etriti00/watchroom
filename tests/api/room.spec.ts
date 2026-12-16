@@ -77,7 +77,8 @@ test.describe('WebSocket', () => {
     // The server reports the timeout and starts the close handshake (4408). Local workerd does
     // not finish the TCP teardown for closes started from an alarm, so assert the handshake began.
     const err = await c.next('error', (e) => e.ref === 'hello', 8000)
-    expect(err.code).toBe('bad_message')
+    // Its own code, not bad_message, which means a frame that failed to parse (issue #23).
+    expect(err.code).toBe('hello_timeout')
     await expect
       .poll(() => c.closed?.code ?? c.ws.readyState, { timeout: 3000 })
       .not.toBe(WebSocket.OPEN)
