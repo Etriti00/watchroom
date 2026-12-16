@@ -31,11 +31,16 @@ if [ "${#binaries[@]}" -eq 0 ]; then
   exit 0
 fi
 
-# Each file is checked with its own folder on the library path, as Playwright's own check does:
-# Firefox ships libraries (its NSS among them) next to its binary, which plain ldd does not see,
-# so it reported them missing and ran apt on every job.
+# Browsers ship their own libraries (Firefox its NSS and libmozsqlite3, among others), which plain
+# ldd does not see, so it reported them missing and ran apt on every job. As Playwright's own check
+# does, each file is checked with the browsers' main folders on the library path, plus its own
+# folder for files in subfolders.
+browser_dirs=$(for f in "${binaries[@]}"; do
+  case "$(basename "$f")" in chrome | chrome-headless-shell | firefox) dirname "$f" ;; esac
+done | sort -u | paste -sd: -)
 report=$(for f in "${binaries[@]}"; do
-  LD_LIBRARY_PATH="$(dirname "$f")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$f" 2>/dev/null || true
+  LD_LIBRARY_PATH="$(dirname "$f"):${browser_dirs}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+    ldd "$f" 2>/dev/null || true
 done)
 if [ -z "$report" ]; then
   install_deps 'ldd printed nothing'
