@@ -3,6 +3,7 @@ import {
   checkBudgets,
   checkManifest,
   scanBundle,
+  PLACEHOLDER_GECKO_ID,
   type Manifest,
   type ManifestContext,
 } from '../lib/extension-policy.ts'
@@ -32,6 +33,9 @@ function good(): Manifest {
         js: ['content-scripts/player.js'],
       },
     ],
+    browser_specific_settings: {
+      gecko: { id: PLACEHOLDER_GECKO_ID, data_collection_permissions: { required: ['none'] } },
+    },
   }
 }
 
@@ -114,6 +118,51 @@ describe('checkManifest', () => {
     const m = good()
     m.web_accessible_resources = [{ matches: ['https://www.youtube.com/*'], use_dynamic_url: true }]
     expect(checkManifest(m, ctx)).toEqual([])
+  })
+})
+
+describe('checkManifest for Firefox builds (hardening 17m)', () => {
+  const firefox = (id: string, required = ['none']): Manifest => ({
+    ...good(),
+    browser_specific_settings: { gecko: { id, data_collection_permissions: { required } } },
+  })
+
+  it('accepts the placeholder gecko id outside a release', () => {
+    expect(checkManifest(firefox(PLACEHOLDER_GECKO_ID), ctx)).toEqual([])
+  })
+
+  it('rejects the placeholder gecko id in a release, and accepts a real one', () => {
+    expect(checkManifest(firefox(PLACEHOLDER_GECKO_ID), { ...ctx, release: true })).toEqual([
+      expect.stringMatching(/gecko id is the placeholder/),
+    ])
+    expect(checkManifest(firefox('watchroom@real.example'), { ...ctx, release: true })).toEqual([])
+  })
+
+  it('requires the declaration that no personal data is collected', () => {
+    expect(checkManifest(firefox('a@b.example', ['personallyIdentifyingInfo']), ctx)).toEqual([
+      expect.stringMatching(/data_collection_permissions/),
+    ])
+  })
+
+  it('rejects a manifest without the declaration', () => {
+    const m = good()
+    m.browser_specific_settings = { gecko: { id: 'a@b.example' } }
+    expect(checkManifest(m, ctx)).toEqual([expect.stringMatching(/data_collection_permissions/)])
+  })
+
+  it('rejects a manifest without a gecko block, in and outside a release', () => {
+    const m = good()
+    delete m.browser_specific_settings
+    for (const release of [false, true])
+      expect(checkManifest(m, { ...ctx, release })).toEqual([
+        expect.stringMatching(/gecko is missing/),
+      ])
+  })
+
+  it('rejects a gecko block without an id', () => {
+    const m = good()
+    m.browser_specific_settings = { gecko: { data_collection_permissions: { required: ['none'] } } }
+    expect(checkManifest(m, ctx)).toEqual([expect.stringMatching(/gecko id is missing/)])
   })
 })
 

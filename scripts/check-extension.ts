@@ -3,7 +3,7 @@
 //   node scripts/check-extension.ts extension <unpacked build dir>   (store build)
 //   node scripts/check-extension.ts web <apps/web/dist>
 import { readFileSync, readdirSync } from 'node:fs'
-import { join, relative, sep } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { SITE_MATCHES } from '../apps/extension/src/sites.ts'
 import {
@@ -73,6 +73,7 @@ function checkExtension(dir: string): string[] {
       packageVersion: pkg.version,
       mainWorldScript: 'content-scripts/netflix-main.js',
       allFramesScripts: [],
+      release,
     }).map((e) => `manifest: ${e}`),
   )
   const files = jsFiles(dir)
@@ -120,12 +121,15 @@ function checkWeb(dir: string): string[] {
   return budgetErrors
 }
 
-const [mode, dirArg] = process.argv.slice(2)
+const [mode, dirArg, flag] = process.argv.slice(2)
+// `--release`: the stricter checks that apply only to what is published (a real gecko id).
+const release = flag === '--release'
 if ((mode !== 'extension' && mode !== 'web') || !dirArg) {
-  console.error('usage: node scripts/check-extension.ts <extension|web> <build dir>')
+  console.error('usage: node scripts/check-extension.ts <extension|web> <build dir> [--release]')
   process.exit(2)
 }
-const dir = join(process.cwd(), dirArg)
+// resolve, not join: the release workflow passes an absolute path.
+const dir = resolve(process.cwd(), dirArg)
 console.log(`Checking ${mode} build in ${relative(root, dir) || '.'}`)
 const errors = mode === 'extension' ? checkExtension(dir) : checkWeb(dir)
 for (const e of errors) console.error(`::error::${e}`)
