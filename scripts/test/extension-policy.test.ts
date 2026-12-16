@@ -3,6 +3,7 @@ import {
   checkBudgets,
   checkManifest,
   scanBundle,
+  DATA_COLLECTION_REQUIRED,
   PLACEHOLDER_GECKO_ID,
   type Manifest,
   type ManifestContext,
@@ -34,7 +35,10 @@ function good(): Manifest {
       },
     ],
     browser_specific_settings: {
-      gecko: { id: PLACEHOLDER_GECKO_ID, data_collection_permissions: { required: ['none'] } },
+      gecko: {
+        id: PLACEHOLDER_GECKO_ID,
+        data_collection_permissions: { required: ['websiteActivity'] },
+      },
     },
   }
 }
@@ -122,7 +126,7 @@ describe('checkManifest', () => {
 })
 
 describe('checkManifest for Firefox builds (hardening 17m)', () => {
-  const firefox = (id: string, required = ['none']): Manifest => ({
+  const firefox = (id: string, required = ['websiteActivity']): Manifest => ({
     ...good(),
     browser_specific_settings: { gecko: { id, data_collection_permissions: { required } } },
   })
@@ -138,10 +142,18 @@ describe('checkManifest for Firefox builds (hardening 17m)', () => {
     expect(checkManifest(firefox('watchroom@real.example'), { ...ctx, release: true })).toEqual([])
   })
 
-  it('requires the declaration that no personal data is collected', () => {
-    expect(checkManifest(firefox('a@b.example', ['personallyIdentifyingInfo']), ctx)).toEqual([
-      expect.stringMatching(/data_collection_permissions/),
+  it('declares exactly the website activity the room server receives (issue #30)', () => {
+    expect(DATA_COLLECTION_REQUIRED).toEqual(['websiteActivity'])
+    for (const wrong of [
+      ['none'],
+      ['personallyIdentifyingInfo'],
+      ['websiteActivity', 'none'],
+      ['websiteActivity', 'websiteActivity'],
+      [],
     ])
+      expect(checkManifest(firefox('a@b.example', wrong), ctx)).toEqual([
+        expect.stringMatching(/data_collection_permissions/),
+      ])
   })
 
   it('rejects a manifest without the declaration', () => {
@@ -161,7 +173,9 @@ describe('checkManifest for Firefox builds (hardening 17m)', () => {
 
   it('rejects a gecko block without an id', () => {
     const m = good()
-    m.browser_specific_settings = { gecko: { data_collection_permissions: { required: ['none'] } } }
+    m.browser_specific_settings = {
+      gecko: { data_collection_permissions: { required: ['websiteActivity'] } },
+    }
     expect(checkManifest(m, ctx)).toEqual([expect.stringMatching(/gecko id is missing/)])
   })
 })

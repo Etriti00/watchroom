@@ -32,6 +32,15 @@ export interface Manifest {
 /** The gecko id the config falls back to; a release must replace it (hardening 17m). */
 export const PLACEHOLDER_GECKO_ID = 'watchroom@watchroom.example'
 
+/**
+ * Firefox data collection categories the extension declares as required (issue #30). Its
+ * background script sends the room server which title is playing and the playback position and
+ * controls: website activity. The display name is a nickname typed for the party, not an account
+ * identity. Change this only together with the store privacy disclosures
+ * (docs/release/store_prep.md).
+ */
+export const DATA_COLLECTION_REQUIRED: readonly string[] = ['websiteActivity']
+
 export interface ManifestContext {
   /** `SITE_MATCHES` from apps/extension/src/sites.ts, the single source of supported hosts. */
   siteMatches: string[]
@@ -120,8 +129,13 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
     errors.push('browser_specific_settings.gecko is missing')
   } else {
     const required = gecko.data_collection_permissions?.required ?? []
-    if (required.length !== 1 || required[0] !== 'none')
-      errors.push('gecko data_collection_permissions.required must be exactly ["none"]')
+    const exact =
+      required.length === DATA_COLLECTION_REQUIRED.length &&
+      DATA_COLLECTION_REQUIRED.every((c) => required.includes(c))
+    if (!exact)
+      errors.push(
+        `gecko data_collection_permissions.required must be exactly ${JSON.stringify(DATA_COLLECTION_REQUIRED)}`,
+      )
     if (!gecko.id) errors.push('gecko id is missing')
     else if (ctx.release && gecko.id === PLACEHOLDER_GECKO_ID)
       errors.push('gecko id is the placeholder; set WXT_GECKO_ID for a release build')
