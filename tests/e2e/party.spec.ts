@@ -139,11 +139,13 @@ test.describe('watch party', () => {
       await waitUntilSettled([host.page, guest.page])
       const before = await currentTimeOffset(host.page, guest.page)
 
-      // Push the guest about 25 ms ahead: 1.05 for 1 s gains 50 ms, and leaving rate 1 costs 25.
-      // Not a seek, which the session would treat as the user's.
+      // Push the guest about 30 ms ahead: 1.15 for 370 ms gains 55 ms, and leaving rate 1 costs 25.
+      // About one controller tick, so the push and a correction rarely overlap; under the old
+      // 40 ms threshold, so the old controller left it there. Not a seek, which the session
+      // would treat as the user's.
       await gv.evaluate(async (v: HTMLVideoElement) => {
-        v.playbackRate = 1.05
-        await new Promise((r) => setTimeout(r, 1000))
+        v.playbackRate = 1.15
+        await new Promise((r) => setTimeout(r, 370))
         v.playbackRate = 1
       })
       await waitUntilSettled([host.page, guest.page], 1500, 8000)
@@ -154,8 +156,9 @@ test.describe('watch party', () => {
           { type: 'offset before ms', description: before.toFixed(1) },
           { type: 'offset after ms', description: after.toFixed(1) },
         )
-      // Inside the 15 ms settle band, where the old controller left it at about 25.
-      expect(Math.abs(after)).toBeLessThan(15)
+      // Each viewer settles within 15 ms of the room timeline, so two can be a little more than
+      // 15 ms apart; the old controller left this one about 30 ms ahead.
+      expect(Math.abs(after)).toBeLessThan(22)
       await host.ctx.close()
       await guest.ctx.close()
     },

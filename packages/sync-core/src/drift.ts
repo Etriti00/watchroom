@@ -14,9 +14,14 @@ export interface DriftConfig {
   seekOnlyIntervalMs: number
   /** Smallest rate change a correction makes from 1; Chromium treats 0.999 to 1.001 as 1. */
   minRateDeviation: number
-  /** Ceiling on the learned rate start loss, so one glitch cannot poison it. */
+  /** Measurements above this are a stall or a jump, not the rate change, and are thrown away. */
   maxRateStartLossMs: number
-  /** A measurement is only taken on the tick right after the start. */
+  /** Measurements below minus this are thrown away too; smaller negatives are reading noise. */
+  rateStartNoiseMs: number
+  /**
+   * A measurement is only taken on the tick right after the start. Ticks are 333 ms apart, so
+   * after a tick the session skipped (buffering, an ad, a pause) the next is too late to count.
+   */
   rateStartMeasureWithinMs: number
 }
 
@@ -31,7 +36,8 @@ export const DEFAULT_DRIFT: DriftConfig = {
   seekOnlyIntervalMs: 5000,
   minRateDeviation: 0.005,
   maxRateStartLossMs: 80,
-  rateStartMeasureWithinMs: 1000,
+  rateStartNoiseMs: 10,
+  rateStartMeasureWithinMs: 500,
 }
 
 export type DriftAction =
@@ -53,11 +59,12 @@ export class DriftController {
   private correcting = false
   private lastSeekAt = -Infinity
   private seekLatency = 0
-  private loss = 0
+  /** Average of signed measurements; noise around a true 0 averages out instead of piling up. */
+  private lossEstimate = 0
   private lossLearned = false
   private rate = 1
-  /** The raw drift, rate and time of a start from rate 1, until the next tick measures it. */
-  private pendingStart: { raw: number; rate: number; at: number } | null = null
+  /** The drift, rate and time of a start from rate 1, until the next tick measures it. */
+  private pendingStart: { drift: number; rate: number; at: number } | null = null
   smoothed = 0
 
   constructor(
@@ -76,7 +83,7 @@ export class DriftController {
 
   /** Learned position loss, in ms, when the rate leaves 1. Kept across resets: it is the player's. */
   get rateStartLoss(): number {
-    return this.loss
+    return Math.max(0, this.lossEstimate)
   }
 
   /** The rate last asked of the player; 1 after a reset or a hard seek. */
@@ -117,7 +124,7 @@ export class DriftController {
     if (this.correcting && abs < this.cfg.settleBelowMs) return this.setRate(1, false)
     if (!this.correcting) {
       if (abs < this.startThreshold(drift)) return { kind: 'none' }
-      return this.start(drift, raw, now)
+      return this.start(drift, now)
     }
     return this.setRate(1 - this.adjustment(drift), true)
   }
@@ -125,23 +132,28 @@ export class DriftController {
   /** Drift at which starting a correction cannot leave the player worse off than waiting. */
   private startThreshold(drift: number): number {
     const { settleBelowMs: settle, ignoreBelowMs: cap } = this.cfg
-    const t = drift > 0 ? Math.max(settle, this.loss / 2) : settle + this.loss
+    const loss = this.rateStartLoss
+    const t = drift > 0 ? Math.max(settle, loss / 2) : settle + loss
     return Math.min(cap, t)
   }
 
   /** Leave rate 1, aiming at the drift the expected loss leaves behind. */
-  private start(drift: number, raw: number, now: number): DriftAction {
-    const loss = this.loss
+  private start(drift: number, now: number): DriftAction {
+    const loss = this.rateStartLoss
     // Samples taken before the loss would otherwise outvote the first ones after it.
     this.window = this.window.map((x) => x - loss)
     const left = drift - loss
+    // Reported (and sent as status) one tick before the loss lands; within the 100 ms status
+    // classes that is the same answer.
     this.smoothed = left
     let adj = this.adjustment(left)
     // Too small a change is treated as 1 by Chromium: no loss, and the correction would repeat.
     if (Math.abs(adj) < this.cfg.minRateDeviation)
       adj = Math.sign(left || drift) * this.cfg.minRateDeviation
     const action = this.setRate(1 - adj, true)
-    this.pendingStart = { raw, rate: this.rate, at: now }
+    // The median, not the last raw sample, is the baseline: it is what the start was based on,
+    // and one noisy sample would bias the measurement.
+    this.pendingStart = { drift, rate: this.rate, at: now }
     return action
   }
 
@@ -152,9 +164,10 @@ export class DriftController {
     if (!p || now - p.at > this.cfg.rateStartMeasureWithinMs) return
     // A jump big enough for a hard seek is a stall or a user seek, not the rate change.
     if (Math.abs(raw) >= this.cfg.hardSeekMs) return
-    const observed = p.raw + (p.rate - 1) * (now - p.at) - raw
-    const ms = Math.max(0, Math.min(this.cfg.maxRateStartLossMs, observed))
-    this.loss = this.lossLearned ? 0.7 * this.loss + 0.3 * ms : ms
+    const observed = p.drift + (p.rate - 1) * (now - p.at) - raw
+    // Throw away, do not clamp: a clamped stall would still be learned as the largest loss.
+    if (observed > this.cfg.maxRateStartLossMs || observed < -this.cfg.rateStartNoiseMs) return
+    this.lossEstimate = this.lossLearned ? 0.7 * this.lossEstimate + 0.3 * observed : observed
     this.lossLearned = true
   }
 

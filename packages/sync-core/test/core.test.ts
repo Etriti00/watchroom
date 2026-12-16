@@ -314,9 +314,44 @@ describe('DriftController and the rate start loss (issue #2)', () => {
     expect(sim(25, 60).d.rateStartLoss).toBeCloseTo(25, 0)
     expect(sim(0, 60).d.rateStartLoss).toBeCloseTo(0, 0)
   })
-  it('clamps the learned loss so a glitch cannot poison it', () => {
-    expect(sim(500, 60).d.rateStartLoss).toBe(80)
+  it('throws away a measurement no rate change explains, instead of learning it', () => {
+    // A stall or a jump right after the start is not the rate change.
+    expect(sim(500, 60).d.rateStartLoss).toBe(0)
     expect(sim(-40, 60).d.rateStartLoss).toBe(0)
+    const { d } = sim(25, 60)
+    d.reset()
+    d.step(1060, 1000, 50_000)
+    d.step(1060 - 300 + (d.lastRate - 1) * 333, 1000, 50_333) // a 300 ms stall
+    expect(d.rateStartLoss).toBeCloseTo(25, 0)
+  })
+  it('does not measure after more than one tick, such as across one the session skipped', () => {
+    const d = new DriftController('continuous')
+    d.step(1060, 1000, 0)
+    d.step(1060 - 25 + (d.lastRate - 1) * 666, 1000, 666)
+    expect(d.rateStartLoss).toBe(0)
+  })
+  it('learns about 0 from noise when there is no loss, and less biased with each correction', () => {
+    // The reported loss is clamped at 0, so one noisy measurement reads slightly positive; the
+    // signed average removes that as corrections add up.
+    let seed = 1
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const noise = () => (rnd() + rnd() + rnd() - 1.5) * 4 // about 2 ms standard deviation
+    const meanLearned = (corrections: number) => {
+      let total = 0
+      for (let r = 0; r < 200; r++) {
+        const d = new DriftController('continuous')
+        for (let c = 0; c < corrections; c++) {
+          d.reset()
+          const t0 = c * 100_000
+          d.step(1060 + noise(), 1000, t0)
+          d.step(1060 + (d.lastRate - 1) * 333 + noise(), 1000, t0 + 333)
+        }
+        total += d.rateStartLoss
+      }
+      return total / 200
+    }
+    expect(meanLearned(1)).toBeLessThan(1.5)
+    expect(meanLearned(5)).toBeLessThan(0.5)
   })
   it('lets the loss correct a viewer who is ahead, without overshooting', () => {
     const { d } = sim(25, 60)
