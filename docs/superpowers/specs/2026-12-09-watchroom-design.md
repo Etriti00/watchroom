@@ -381,7 +381,7 @@ Envelope: JSON object with required `t` (type). Fields marked `?` are optional. 
 | `hello` | `pv: [min,max]`, `client: {kind: "web"\|"ext", ver, role: "ui"\|"player"}`, `name`, `token?`, `claim?`, `create?`, `resume?: {lastRevision, lastChatSeq}`, `pw?` (reserved) | First message on every connection. No token means a new member; a token means an existing member (resume or second connection) |
 | `ping` | `i: number`, `c: number` | Clock sync; `c` is the client send time |
 | `ctl` | `id`, `a: "play"\|"pause"\|"seek"\|"rate"\|"load"`, `p?` position ms, `r?` rate, `m?: {mediaId, title?, source?}`, `br` base revision | A control action |
-| `status` | `s: "ready"\|"buffering"\|"seeking"\|"ad"\|"wrong_title"\|"no_player"`, `sync: "in_sync"\|"behind"\|"ahead"\|"resyncing"`, `d?` drift ms, `rtt?`, `mid?` current mediaId, `voice?: {mic: bool, cam: bool}` | Player and sync status, sent on change |
+| `status` | `s: "ready"\|"buffering"\|"seeking"\|"ad"\|"wrong_title"\|"no_player"`, `sync: "in_sync"\|"behind"\|"ahead"\|"resyncing"`, `d?` drift ms, `rtt?`, `mid?` (deprecated: no longer sent, still accepted from older clients, issue #30), `voice?: {mic: bool, cam: bool}` | Player and sync status, sent on change |
 | `tel` | `w` window ms, `d50`, `d95`, `rtt`, `seeks`, `rateAdj`, `late` | Aggregated sync telemetry every 10 s; not relayed to others |
 | `presence` | `a: "active"\|"away"` | Tab visibility based presence |
 | `chat` | `cid`, `text` | Chat message |
@@ -680,7 +680,7 @@ Each PR is independently mergeable, under about 400 changed lines where possible
 | 14 | `feat(extension)`: YouTube adapter, ad detection, fine rate probe | |
 | 15 | `feat(extension)`: Netflix adapter with main world bridge and M7375 safe seek | Manual verification doc |
 | 16 | `feat(extension)`: Disney+, Prime Video, Hulu, Max, Crunchyroll adapters (one PR each) | Each with fixture and manual checklist entry |
-| 17 | `chore`: hardening: load test, chaos tests (drops, evictions), performance traces, security review and threat model update, alerts and synthetic probe, store prep notes, release pipeline for extension zips | |
+| 17 | `chore`: hardening: load test, chaos tests (drops, evictions), performance traces, security review and threat model update, alerts and synthetic probe, store prep notes, release pipeline for extension zips | Done as 17a to 17n (`2026-12-10-hardening-design.md`) |
 
 Suggested milestones: after PR 9, friends can already watch pasted URLs with chat; after PR 12 to 15, DRM sites work; after PR 17, ready for a wider private audience.
 

@@ -1,6 +1,6 @@
 # Watchroom: Hardening (delivery plan item 17)
 
-Status: Proposed, revised after review round 2 (code reviewer and security reviewer on PR #5), awaiting Etrit's approval
+Status: Implemented. This design was merged in PR #5 after its review rounds, and all fourteen items (17a to 17n) were merged by 2026-12-16; deferred work is listed in section 15.
 Date: 2026-12-10
 Parent design: `docs/superpowers/specs/2026-12-09-watchroom-design.md` (sections 7, 8, 9, 10, 11, 13, 14, 16)
 Related ADRs: `docs/adr/0013` to `docs/adr/0017` (new), `docs/adr/0007`, `docs/adr/0011`
@@ -730,7 +730,7 @@ Acceptance: every owner action has an exact command or console path and the veri
 
 ## 12. Owner action list (needs Etrit)
 
-Do these after the PRs merge. None is needed to merge them.
+Do these after the PRs merge. None is needed to merge them. The executable form, with commands and checks, is `docs/ops/owner_checklist.md` (17n). It supersedes this list where they differ: on the free plan this private repository cannot have branch protection, required checks or rulesets (items 2 and 3 below), so sole write access is the control until the plan changes.
 
 ### 12.1 GitHub
 
@@ -803,7 +803,7 @@ Decisions already taken by this design that you may want to veto: hashing the Du
 | Budgets too tight and flaky | A PR fails with a small delta | Budgets are byte exact on built output (deterministic); change them in the same PR with a stated reason |
 | Scanner false positives | Failing security job | Narrow exact pattern allowlist with comment and reviewer sign off; never a blanket ignore |
 | Release built from wrong origin, branch or tag | `APP_ORIGIN` unset, tag not on main, localhost in bundle | Release fails before any install or artifact; policy check scans extracted zips in a separate job |
-| Hostile tag on an unreviewed branch carries its own workflow | Tag creation | Tag ruleset (owner action) is the control; documented as such |
+| Hostile tag on an unreviewed branch carries its own workflow | Tag creation | Tag ruleset (owner action) is the control; documented as such. On the free plan no ruleset is possible, so sole write access is the control (`docs/ops/owner_checklist.md`) |
 | Dependency compromise during release build | Build job has only `contents: read`, no cache | Verify job checks the zips without installing; publish job runs no repository code, names the three files and recomputes checksums; compromise of build output is still possible, which is why provenance is on the deferred list |
 | Dead peer sweep closes a live but heavily throttled tab | Hidden tab timers aligned to about 60 s | 90 s deadline tolerates a 60 s alignment plus margin; client pong timeout unchanged so the client reconnects normally if closed |
 | Sweep alarm cost higher than estimated | Alarm count in `do.wake` lines and metrics, load report | Lengthen cadence to 120 s with the deadline at 150 s |
