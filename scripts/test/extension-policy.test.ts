@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { deflateSync } from 'node:zlib'
 import {
   checkBudgets,
   checkIcons,
@@ -273,8 +272,8 @@ function png(width: number, height: number, colorType = 6): Uint8Array {
   ihdr[16] = 8 // bit depth
   ihdr[17] = colorType
   const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
-  // An IDAT is not needed by the header check; keep the file realistic anyway.
-  return new Uint8Array([...sig, ...ihdr, ...deflateSync(new Uint8Array(1))])
+  // Only the header is read, so no image data or CRCs follow: this is not a decodable PNG.
+  return new Uint8Array([...sig, ...ihdr])
 }
 
 describe('pngHeader', () => {
@@ -284,6 +283,9 @@ describe('pngHeader', () => {
 
   it('rejects files that are not PNG', () => {
     expect(pngHeader(new TextEncoder().encode('<svg></svg>'))).toBeNull()
+    const badLength = png(16, 16)
+    badLength[11] = 14 // IHDR must be 13 bytes long
+    expect(pngHeader(badLength)).toBeNull()
     expect(pngHeader(new Uint8Array(10))).toBeNull()
   })
 })

@@ -27,8 +27,10 @@ try {
     const pad = (size - artwork) / 2
     await page.setContent(
       `<html><body style="margin:0;background:transparent">` +
+        // CSS sizes the artwork even if the SVG ever gets its own width and height attributes.
+        `<style>svg{width:${artwork}px;height:${artwork}px;display:block}</style>` +
         `<div style="width:${size}px;height:${size}px;padding:${pad}px;box-sizing:border-box">` +
-        svg.replace('<svg ', `<svg width="${artwork}" height="${artwork}" `) +
+        svg +
         `</div></body></html>`,
     )
     await page.screenshot({ path: join(outDir, `${size}.png`), omitBackground: true })

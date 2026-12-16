@@ -66,7 +66,7 @@ export function pngHeader(
 ): { width: number; height: number; colorType: number } | null {
   if (bytes.length < 26 || PNG_SIGNATURE.some((b, i) => bytes[i] !== b)) return null
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const isIhdr = String.fromCharCode(...bytes.subarray(12, 16)) === 'IHDR'
+  const isIhdr = v.getUint32(8) === 13 && String.fromCharCode(...bytes.subarray(12, 16)) === 'IHDR'
   if (!isIhdr) return null
   return { width: v.getUint32(16), height: v.getUint32(20), colorType: bytes[25]! }
 }

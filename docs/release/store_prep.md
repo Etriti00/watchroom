@@ -15,7 +15,7 @@ The manifest (built by `apps/extension/wxt.config.ts`, checked by `scripts/check
 
 There are no `host_permissions`, no `tabs`, `cookies`, `webRequest` or `downloads`, and no remote code: every script ships in the zip. These are the factors Chrome names as slowing review, so this manifest keeps review simple. The policy check fails any build that adds them.
 
-**Icons:** the manifest ships 16, 32, 48 and 128 px PNGs in `apps/extension/public/icon/`, and the toolbar button uses the same set. They are rendered from the web favicon (`apps/web/public/favicon.svg`) by `node scripts/render-icons.ts`. The 128 px icon has 96 px artwork and 16 px of transparent padding, as the Chrome Web Store asks. `scripts/check-extension.ts` fails the build if any size is missing, the wrong size, or has no transparency. After changing the favicon, rerun the script and commit the PNGs.
+**Icons:** the manifest ships 16, 32, 48 and 128 px PNGs in `apps/extension/public/icon/`, and the toolbar button uses the same set. They are rendered from the web favicon (`apps/web/public/favicon.svg`) by `node scripts/render-icons.ts`. The 128 px icon has 96 px artwork and 16 px of transparent padding, as the Chrome Web Store asks. `scripts/check-extension.ts` fails the build if any size is missing, the wrong size, or has no alpha channel (it does not inspect the pixels, so check the padding by eye after rerendering). After changing the favicon, rerun the script and commit the PNGs.
 
 ## Privacy
 
