@@ -33,13 +33,25 @@ fi
 
 # Browsers ship their own libraries (Firefox its NSS and libmozsqlite3, among others), which plain
 # ldd does not see, so it reported them missing and ran apt on every job. As Playwright's own check
-# does, each file is checked with the browsers' main folders on the library path, plus its own
-# folder for files in subfolders.
-browser_dirs=$(for f in "${binaries[@]}"; do
-  case "$(basename "$f")" in chrome | chrome-headless-shell | firefox) dirname "$f" ;; esac
-done | sort -u | paste -sd: -)
+# does, each file is checked with its own browser's main folders on the library path, plus its own
+# folder for files in subfolders. Only its own browser's: Chromium must not "find" Firefox's NSS
+# when the system lacks it.
+install_of() { # The browser's install folder under the cache, such as chromium-1200.
+  local rel="${1#"$cache"/}"
+  echo "${rel%%/*}"
+}
+declare -A main_dirs=()
+for f in "${binaries[@]}"; do
+  case "$(basename "$f")" in
+    chrome | chrome-headless-shell | firefox)
+      i=$(install_of "$f")
+      main_dirs[$i]="${main_dirs[$i]:+${main_dirs[$i]}:}$(dirname "$f")"
+      ;;
+  esac
+done
 report=$(for f in "${binaries[@]}"; do
-  LD_LIBRARY_PATH="$(dirname "$f"):${browser_dirs}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  own="${main_dirs[$(install_of "$f")]:-}"
+  LD_LIBRARY_PATH="$(dirname "$f")${own:+:$own}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     ldd "$f" 2>/dev/null || true
 done)
 if [ -z "$report" ]; then
