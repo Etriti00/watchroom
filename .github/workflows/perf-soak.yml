@@ -39,7 +39,7 @@ jobs:
         env:
           NEED_FFMPEG: ${{ steps.clip.outputs.cache-hit != 'true' }}
         run: |
-          .github/scripts/install-chromium.sh
+          .github/scripts/install-browsers.sh chromium
           if [ "$NEED_FFMPEG" = true ]; then
             command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           fi

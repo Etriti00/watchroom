@@ -68,13 +68,14 @@ jobs:
         with:
           path: tests/fixtures/media/clip.webm
           key: test-clip-${{ runner.os }}-${{ hashFiles('tests/global-setup.ts') }}
-      - name: Install Chromium, and ffmpeg when the clip must be generated
+      - name: Install Chromium and Firefox, and ffmpeg when the clip must be generated
         # Own limit: a slow apt mirror once took 13 minutes here and starved the tests (issue #31).
         timeout-minutes: 6
         env:
           NEED_FFMPEG: ${{ steps.clip.outputs.cache-hit != 'true' }}
         run: |
-          .github/scripts/install-chromium.sh
+          # Firefox is for the mixed browser sync gate (issue #3).
+          .github/scripts/install-browsers.sh chromium firefox
           if [ "$NEED_FFMPEG" = true ]; then
             command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           fi

@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Installs Playwright browsers for CI, and their system libraries only when they are missing.
+# Usage: install-browsers.sh <browser>...   (for example: chromium firefox)
+#
+# `playwright install --with-deps` runs apt on every job, and a slow Ubuntu mirror once made that
+# take 13 minutes, starving the E2E job of its time limit (issue #31). The runner image already
+# ships most of the browsers' libraries, so apt runs only when a browser binary or one of its
+# bundled libraries reports a missing dependency. When nothing can be checked (no binary found,
+# or ldd printed nothing) it falls back to the full install.
+# Fonts are not checked: no test compares screenshots.
+set -euo pipefail
+
+if [ "$#" -eq 0 ]; then
+  echo 'usage: install-browsers.sh <browser>...' >&2
+  exit 2
+fi
+browsers=("$@")
+
+pnpm exec playwright install "${browsers[@]}"
+
+install_deps() {
+  echo "$1; installing system dependencies for ${browsers[*]}."
+  pnpm exec playwright install-deps "${browsers[@]}"
+}
+
+cache="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+mapfile -t binaries < <(find "$cache" -type f \( -name chrome -o -name chrome-headless-shell \
+  -o -name firefox-bin -o -name '*.so' \))
+if [ "${#binaries[@]}" -eq 0 ]; then
+  install_deps "No browser binary found under $cache"
+  exit 0
+fi
+
+report=$(ldd "${binaries[@]}" 2>/dev/null || true)
+if [ -z "$report" ]; then
+  install_deps 'ldd printed nothing'
+  exit 0
+fi
+missing=$(grep 'not found' <<<"$report" | sort -u || true)
+if [ -n "$missing" ]; then
+  printf 'Missing libraries:\n%s\n' "$missing"
+  install_deps 'Libraries are missing'
+else
+  echo "All libraries present for ${#binaries[@]} browser files; skipping apt."
+fi
