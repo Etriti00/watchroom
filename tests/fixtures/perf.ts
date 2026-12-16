@@ -4,7 +4,10 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { BrowserContext, CDPSession, Page } from '@playwright/test'
 
-/** Measurement window: 120 s on every PR, PERF_SOAK_MS=600000 for the 10 minute release run. */
+/**
+ * Measurement window: 120 s on every PR, PERF_SOAK_MS=600000 for the 10 minute release run. The
+ * extension test splits it between a control and the extension.
+ */
 export const SOAK_MS = Number(process.env.PERF_SOAK_MS ?? 120_000)
 
 /** How long a diagnostic trace runs after a budget fails. */

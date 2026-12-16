@@ -32,14 +32,22 @@ const NF_PAGE = `<!doctype html><title>Netflix</title><video src="${MEDIA_URL}" 
 </script>`
 
 export async function launchWithExtension(): Promise<BrowserContext> {
+  return launchVideoBrowser({ extension: true })
+}
+
+/**
+ * The browser the extension tests use, with the stub YouTube and Netflix pages. Without the
+ * extension it is the control for measuring what the extension itself costs (issue #21): same
+ * build, flags and pages.
+ */
+export async function launchVideoBrowser(opts: { extension: boolean }): Promise<BrowserContext> {
   const ctx = await chromium.launchPersistentContext(mkdtempSync(join(tmpdir(), 'wr-ext-')), {
     channel: 'chromium',
     headless: true,
     baseURL: API,
     permissions: ['clipboard-read', 'clipboard-write'],
     args: [
-      `--disable-extensions-except=${EXT}`,
-      `--load-extension=${EXT}`,
+      ...(opts.extension ? [`--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`] : []),
       '--autoplay-policy=no-user-gesture-required',
     ],
   })
