@@ -77,6 +77,8 @@ export class RoomClient {
   readonly clock = new ClockEstimator()
   private ws: SocketLike | null = null
   private inCall = false
+  /** Last presence this client reported; the server starts every new socket as present. */
+  private away = false
   private snap: RoomSnapshot = {
     phase: 'connecting',
     endReason: null,
@@ -287,6 +289,8 @@ export class RoomClient {
         // A new socket is not marked as in the call on the server. Ask again, so this client is
         // included when the call moves to a new room (see the server's moveCall).
         if (this.inCall) this.send({ t: 'lk' })
+        // Presence too is per socket and sent only on change, so re-announce being away (issue #12).
+        if (this.away) this.send({ t: 'presence', a: 'away' })
         this.pingBurst()
         this.steadyPings()
         return
@@ -442,6 +446,7 @@ export class RoomClient {
   }
 
   presence(away: boolean): void {
+    this.away = away
     this.send({ t: 'presence', a: away ? 'away' : 'active' })
   }
 

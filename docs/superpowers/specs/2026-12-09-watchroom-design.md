@@ -383,7 +383,7 @@ Envelope: JSON object with required `t` (type). Fields marked `?` are optional. 
 | `ctl` | `id`, `a: "play"\|"pause"\|"seek"\|"rate"\|"load"`, `p?` position ms, `r?` rate, `m?: {mediaId, title?, source?}`, `br` base revision | A control action |
 | `status` | `s: "ready"\|"buffering"\|"seeking"\|"ad"\|"wrong_title"\|"no_player"`, `sync: "in_sync"\|"behind"\|"ahead"\|"resyncing"`, `d?` drift ms, `rtt?`, `mid?` (deprecated: no longer sent, still accepted from older clients, issue #30), `voice?: {mic: bool, cam: bool}` | Player and sync status, sent on change |
 | `tel` | `w` window ms, `d50`, `d95`, `rtt`, `seeks`, `rateAdj`, `late` | Aggregated sync telemetry every 10 s; not relayed to others |
-| `presence` | `a: "active"\|"away"` | Tab visibility based presence |
+| `presence` | `a: "active"\|"away"` | Tab visibility based presence. Per socket: a new socket starts active, so the client sends `away` again after every welcome while hidden |
 | `chat` | `cid`, `text` | Chat message |
 | `react` | `e: "heart"\|"laugh"\|"wow"\|"clap"\|"fire"\|"sad"\|"up"\|"eyes"` | Reaction from a fixed allowlist of ids (not arbitrary Unicode) |
 | `settings` | `patch: {controlMode?, locked?, waitForBuffering?, mode?}` | Host only |
