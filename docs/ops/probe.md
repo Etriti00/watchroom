@@ -4,7 +4,7 @@
 
 ## Switching it on (owner)
 
-1. Generate a probe code of at least 16 characters and set it as the Worker secret `PROBE_CODE` (`wrangler secret put PROBE_CODE`). It is separate from `CREATE_CODE`, so it can be rotated alone.
+1. Generate a probe code of at least 16 characters and set it as the Worker secret `PROBE_CODE` (`wrangler secret put PROBE_CODE --env=""`; staging has its own, `docs/ops/owner_checklist.md`, Staging). It is separate from `CREATE_CODE`, so it can be rotated alone.
 2. In the GitHub repository settings, set:
    - variable `PROBE_URL`: the service origin, for example `https://watch.example`
    - variable `PROBE_ORIGIN`: the app origin the Worker allows, usually the same value

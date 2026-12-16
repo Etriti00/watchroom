@@ -2,13 +2,13 @@
 
 Things only the owner can do (hardening spec section 12), each with its exact command or console path and a check that proves it worked. None is needed to merge PRs. Generate every secret with `openssl` (Git Bash on Windows includes it) and never reuse one value for two purposes.
 
-Commands with `wrangler` run from the repository root as `pnpm --filter @watchroom/room exec wrangler ...`. Separate staging and production environments arrive with plan item 5b. Until then there is one Worker, and the `--env` flag is left out.
+Commands with `wrangler` run from the repository root as `pnpm --filter @watchroom/room exec wrangler ...`. There are two Workers: `watchroom` (production, the top level of `workers/room/wrangler.jsonc`) and `watchroom-staging`. Every command that targets one names it: `--env=""` for production and `--env staging` for staging. Without the flag wrangler warns and picks production.
 
 ## GitHub
 
 The repository is private on the free plan. GitHub refuses branch protection, required status checks and rulesets for it ("Upgrade to GitHub Pro or make this repository public"; checked 2026-12-16). So:
 
-1. **Keep write access to yourself.** With no tag ruleset, the control against a hostile `ext-v*` tag is that nothing but you can push. "You" includes every token that acts with write access: GitHub Apps installed on the repository, personal access tokens, and tools holding your `gh` login (including coding agents). Any of them can push a tag that publishes a release. Verify:
+1. **Keep write access to yourself.** With no tag ruleset, the control against a hostile `ext-v*` tag is that nothing but you can push. "You" includes every token that acts with write access: GitHub Apps installed on the repository, personal access tokens, and tools holding your `gh` login (including coding agents). Any of them can push a tag that publishes a release, and any workflow can read the staging deploy token (ADR 0018). Verify:
    * `gh api repos/Etriti00/watchroom/collaborators --jq '.[].login'` prints only your login.
    * `gh api repos/Etriti00/watchroom/keys --jq length` prints `0`.
    * Settings, GitHub Apps (under Integrations) lists only apps you trust. For each one, Configure shows its repository permissions. Remove any that has Contents write without needing it. A review bot such as CodeRabbit needs read access to code, not write.
@@ -25,7 +25,7 @@ The repository is private on the free plan. GitHub refuses branch protection, re
    ```sh
    code=$(openssl rand -base64 24)
    printf %s "$code" | gh secret set PROBE_CODE
-   printf %s "$code" | pnpm --filter @watchroom/room exec wrangler secret put PROBE_CODE
+   printf %s "$code" | pnpm --filter @watchroom/room exec wrangler secret put PROBE_CODE --env=""
    unset code
    ```
    Verify: `gh secret list` shows `PROBE_CODE`. Actions, Probe, Run workflow passes, and its log ends with `ok probe`.
@@ -43,12 +43,51 @@ The repository is private on the free plan. GitHub refuses branch protection, re
    * `CREATE_CODE`: `openssl rand -base64 24`. Share it only with people allowed to create parties.
    * `PROBE_CODE`: GitHub step 4. Different from `CREATE_CODE`.
    * `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`: from the LiveKit project (below).
-   * Variables: every `wrangler deploy` replaces the Worker's variables with those in `workers/room/wrangler.jsonc` (no `keep_vars`), so a variable set in the dashboard is wiped on the next deploy. Pass them on each deploy instead: `pnpm --filter @watchroom/room exec wrangler deploy --var ENVIRONMENT:production`. `APP_ORIGINS` is needed only for app origins other than the Worker's own address, which is always allowed (add `--var APP_ORIGINS:https://<other origin>`). Never put `ENVIRONMENT` in `workers/room/wrangler.jsonc`.
-   * Verify: `pnpm --filter @watchroom/room exec wrangler secret list` shows the six secrets, and `curl -s -o /dev/null -w '%{http_code}' https://<app domain>/health/ready` prints `200`. A missing value prints `503`, by design, and Workers Logs shows `ready.unavailable` naming it.
+   * Variables: every `wrangler deploy` replaces the Worker's variables with those in `workers/room/wrangler.jsonc` (no `keep_vars`), so a variable set in the dashboard is wiped on the next deploy. Pass them on each deploy instead: `pnpm --filter @watchroom/room exec wrangler deploy --env="" --var ENVIRONMENT:production`. `APP_ORIGINS` is needed only for app origins other than the Worker's own address, which is always allowed (add `--var APP_ORIGINS:https://<other origin>`). Never put `ENVIRONMENT` in `workers/room/wrangler.jsonc`.
+   * Verify: `pnpm --filter @watchroom/room exec wrangler secret list --env=""` shows the six secrets, and `curl -s -o /dev/null -w '%{http_code}' https://<app domain>/health/ready` prints `200`. A missing value prints `503`, by design, and Workers Logs shows `ready.unavailable` naming it.
 5. **After the first deploy:** in Workers Logs, open a few `room.created`, `ws.open` and `hello.ok` lines, and confirm they contain no request paths with room ids and no client addresses. Run the `http_5xx_rate` query from `docs/ops/alerts.md` and confirm it returns a row, which proves metrics arrive.
 6. **Quota notification.** Notifications, Add, Workers. Choose the usage or quota type your plan offers, at 70 percent of daily requests. Verify that the notification appears in the list.
 7. **Analytics token** (only when the alert queries are run by hand or automated): My Profile, API Tokens, Create token, permission Account Analytics Read, this account only. Store it in your password manager, not in the repository.
 8. **Log retention.** Workers Logs retention depends on the plan. Check what yours keeps (Workers & Pages, `watchroom`, Logs) and decide whether that is acceptable.
+
+## Staging (plan item 5b)
+
+Staging is its own Worker, `watchroom-staging`, with its own rooms, secrets and metrics dataset. `.github/workflows/deploy-staging.yml` deploys it on every push to `main`, then checks health and runs the probe against it. The workflow is skipped until step 6 sets `STAGING_URL`. It runs on Workers Free: over a daily limit, requests fail until 00:00 UTC, and nothing is charged.
+
+Do the steps in order. Each secret comes from `openssl` and is used for nothing else.
+
+1. **Cloudflare account and login:** Cloudflare steps 1 and 2 above, on the Free plan.
+2. **workers.dev address.** Dashboard, Workers & Pages. On a new account, choose your `workers.dev` subdomain when asked. The staging address is `https://watchroom-staging.<subdomain>.workers.dev`. Verify: the subdomain is shown on that page.
+3. **LiveKit project for staging:** LiveKit steps 1 and 2 below, as a separate project named for staging. Note its URL (`wss://<project>.livekit.cloud`), API key and API secret.
+4. **Worker secrets.** The first command creates the `watchroom-staging` Worker when wrangler asks; answer yes.
+   ```sh
+   w() { pnpm --filter @watchroom/room exec wrangler "$@" --env staging; }
+   openssl rand -base64 32 | w secret put LOG_SALT
+   openssl rand -base64 24 | w secret put CREATE_CODE
+   w secret put LIVEKIT_URL         # paste wss://<project>.livekit.cloud
+   w secret put LIVEKIT_API_KEY     # paste the key
+   w secret put LIVEKIT_API_SECRET  # paste the secret
+   ```
+   Keep `CREATE_CODE` somewhere safe if you want to create staging parties by hand: `wrangler secret` cannot show it again. Generating a new one is fine. Verify: `w secret list` shows the five names.
+5. **Probe code**, one value for the staging Worker and GitHub:
+   ```sh
+   code=$(openssl rand -base64 24)
+   printf %s "$code" | w secret put PROBE_CODE
+   printf %s "$code" | gh secret set STAGING_PROBE_CODE
+   unset code
+   ```
+6. **Deploy token and settings in GitHub.** Create the token as in Cloudflare step 3 ("Edit Cloudflare Workers", this account only), then:
+   ```sh
+   gh secret set CLOUDFLARE_API_TOKEN          # paste the token
+   gh variable set CLOUDFLARE_ACCOUNT_ID --body <account id from the dashboard's Workers & Pages page>
+   gh variable set STAGING_LIVEKIT_ORIGIN --body https://<project>.livekit.cloud
+   gh variable set STAGING_URL --body https://watchroom-staging.<subdomain>.workers.dev
+   ```
+   Set `STAGING_URL` last: it switches the workflow on. Verify: `gh secret list` shows `CLOUDFLARE_API_TOKEN` and `STAGING_PROBE_CODE`, and `gh variable list` shows the three variables.
+7. **First deploy.** Actions, Deploy staging, Run workflow (or merge any PR). Verify: the run passes its Health and Probe end to end steps, and `curl -s $STAGING_URL/health/ready` prints a ready status.
+8. **Check the logs and a call:** Cloudflare step 5 above, on `watchroom-staging`. Then open `STAGING_URL`, create a party with the staging `CREATE_CODE`, join from a second browser, and start voice. The LiveKit dashboard shows the session.
+
+Staging rollback is the runbook's Rollback with `--env staging`. To pause staging deploys, delete the `STAGING_URL` variable.
 
 ## LiveKit
 
