@@ -26,8 +26,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium and ffmpeg (the test clip is generated)
+        timeout-minutes: 6
         run: |
-          pnpm exec playwright install --with-deps chromium
+          .github/scripts/install-chromium.sh
           command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Local Worker settings (dev placeholders only, no secrets)
         run: cp .dev.vars.example workers/room/.dev.vars

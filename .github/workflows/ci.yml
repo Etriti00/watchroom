@@ -61,8 +61,10 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Install Chromium and ffmpeg (the test clip is generated)
+        # Own limit: a slow apt mirror once took 13 minutes here and starved the tests (issue #31).
+        timeout-minutes: 6
         run: |
-          pnpm exec playwright install --with-deps chromium
+          .github/scripts/install-chromium.sh
           command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
       - name: Start a LiveKit dev server
         # Media must use a non loopback address: Chrome skips loopback ICE candidates.
