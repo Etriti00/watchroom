@@ -39,7 +39,8 @@ jobs:
         env:
           NEED_FFMPEG: ${{ steps.clip.outputs.cache-hit != 'true' }}
         run: |
-          .github/scripts/install-chromium.sh
+          # The perf project includes the mixed browser test (issue #3).
+          .github/scripts/install-browsers.sh chromium firefox
           if [ "$NEED_FFMPEG" = true ]; then
             command -v ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
           fi

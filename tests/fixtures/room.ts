@@ -185,20 +185,28 @@ export function lineFitSync(a: Sample[], b: Sample[]) {
 }
 
 /**
- * How far B's video is ahead of A's, in ms, from currentTime against the shared wall clock.
+ * How far B's video is ahead of A's, in ms, from currentTime against the wall clock.
  * Unlike frame callbacks, which snap to the display's vsync and so read a few ms as 0 or 16.7,
  * currentTime is precise to the millisecond. Both pages must be playing at rate 1.
+ *
+ * Each page's timeline (timeOrigin + now) is related to Date.now(), the system clock both
+ * browsers share, so pages in different browsers compare too: Chromium and Firefox timelines
+ * were measured up to 3 ms apart, and Firefox rounds its own to whole milliseconds.
  */
 export async function currentTimeOffset(a: Page, b: Page): Promise<number> {
   const line = (p: Page) =>
     p.evaluate(async () => {
       const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
+      const med = (xs: number[]) => xs.sort((x, y) => x - y)[xs.length >> 1]!
+      const bias: number[] = []
+      for (let i = 0; i < 200; i++)
+        bias.push(performance.timeOrigin + performance.now() - Date.now())
       const xs: number[] = []
       for (let i = 0; i < 100; i++) {
         await new Promise((r) => setTimeout(r, 10))
         xs.push(v.currentTime * 1000 - (performance.timeOrigin + performance.now()))
       }
-      return xs.sort((x, y) => x - y)[50]!
+      return med(xs) + med(bias)
     })
   const [la, lb] = await Promise.all([line(a), line(b)])
   return lb - la

@@ -89,6 +89,34 @@ Fill one row per site and browser. Chrome is required; Edge and Firefox before a
 | Max                |        |      |         |       |
 | Crunchyroll        |        |      |         |       |
 
+## Mixed browser parties
+
+CI runs one Chromium and one Firefox viewer in the same room on every pull request (the
+`@perf` test in `tests/e2e/cross-browser.spec.ts`, issue #3). It compares `currentTime`, the
+position each engine reports, so it cannot see a difference in how long each engine takes to put
+a frame on screen. Safari is not automated: Playwright's WebKit on Windows and Linux is not
+Safari, and lacks `requestVideoFrameCallback`.
+
+Before a wider release, check by eye with the web app and a direct video link (no extension):
+
+1. Start a party in Chrome on one computer and join it in Safari on a Mac. Load a direct video
+   link with fast motion, and play.
+2. Wait 10 s, then film both screens with a phone at 60 fps or more and count frames between
+   them, as above. Record the offset in the table, with the sign (which screen is ahead).
+3. Repeat with Firefox and Safari, and with Chrome and Firefox. The last pair is automated, but
+   only by reported position, so the camera checks what CI cannot: a constant offset between two
+   engines shows up here and not in CI.
+4. Pause, seek and play again in each pair, and check the other screen follows each time.
+
+A constant offset over about 30 ms between two engines, the same sign each time, means an engine
+reports its position earlier or later than it shows the frame. File it with the numbers.
+
+| Pair            | Offset (ms, which is ahead) | Follows pause, seek, play | Date, versions |
+| --------------- | --------------------------- | ------------------------- | -------------- |
+| Chrome, Safari  |                             |                           |                |
+| Firefox, Safari |                             |                           |                |
+| Chrome, Firefox |                             |                           |                |
+
 ## When a step fails
 
 Note the site, browser and version, the step, and what you saw. Open an issue with that and the
