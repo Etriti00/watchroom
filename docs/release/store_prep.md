@@ -15,7 +15,7 @@ The manifest (built by `apps/extension/wxt.config.ts`, checked by `scripts/check
 
 There are no `host_permissions`, no `tabs`, `cookies`, `webRequest` or `downloads`, and no remote code: every script ships in the zip. These are the factors Chrome names as slowing review, so this manifest keeps review simple. The policy check fails any build that adds them.
 
-**Missing before any store upload:** the manifest has no icons. Chrome needs a 128x128 PNG in the zip (artwork 96x96 with 16 px transparent padding on each side). Firefox listings need an icon too. Add `icons` to the manifest in a separate PR.
+**Icons:** the manifest ships 16, 32, 48 and 128 px PNGs in `apps/extension/public/icon/`, and the toolbar button uses the same set. They are rendered from the web favicon (`apps/web/public/favicon.svg`) by `node scripts/render-icons.ts`. The 128 px icon has 96 px artwork and 16 px of transparent padding, as the Chrome Web Store asks. `scripts/check-extension.ts` fails the build if any size is missing, the wrong size, or has no transparency. After changing the favicon, rerun the script and commit the PNGs.
 
 ## Privacy
 
@@ -56,7 +56,7 @@ It sends nothing else, and nothing to any other host: there is no other network 
 ## Before the first submission
 
 1. Settle issue #30 (data categories), and write the privacy policy to match.
-2. Add icons (above).
+2. Icons are done (above). Check the 128 px icon on a light and a dark background in the store preview.
 3. Set `APP_ORIGIN` and `EXTENSION_GECKO_ID`, then tag a release (README, Extension release).
 4. Run `docs/manual/site_verification.md` on the release build.
 5. Take the screenshots from that build.

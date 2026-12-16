@@ -1,9 +1,16 @@
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'wxt'
 // Placeholder until the store listing fixes the id; the release policy check rejects it.
-import { DATA_COLLECTION_REQUIRED, PLACEHOLDER_GECKO_ID } from '../../scripts/lib/extension-policy'
+import {
+  DATA_COLLECTION_REQUIRED,
+  ICON_SIZES,
+  PLACEHOLDER_GECKO_ID,
+} from '../../scripts/lib/extension-policy'
 
 // One version source: package.json. The release tag must equal it (scripts/release-version.ts).
+// Rendered from apps/web/public/favicon.svg by scripts/render-icons.ts; the toolbar uses the same set.
+const icons = Object.fromEntries(ICON_SIZES.map((s) => [String(s), `icon/${s}.png`]))
+
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as {
   version: string
 }
@@ -29,7 +36,8 @@ export default defineConfig({
     // ADR 0007: MAIN world content scripts and the APIs the adapters use need Chrome 116.
     minimum_chrome_version: '116',
     permissions: ['storage'],
-    action: { default_title: 'Watchroom' },
+    icons,
+    action: { default_title: 'Watchroom', default_icon: icons },
     browser_specific_settings: {
       gecko: {
         id: process.env.WXT_GECKO_ID || PLACEHOLDER_GECKO_ID,
