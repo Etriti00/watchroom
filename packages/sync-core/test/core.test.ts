@@ -187,12 +187,24 @@ describe('DriftController', () => {
     const b = new DriftController('continuous').step(1900, 1000, 0)
     expect(b.kind === 'rate' && b.rate).toBeCloseTo(0.95)
   })
-  it('settles back to normal speed with hysteresis', () => {
+  it('settles back to normal speed once the drift crosses zero', () => {
     const d = new DriftController('continuous')
     d.step(1100, 1000, 0)
     d.step(1100, 1000, 333)
     d.step(1100, 1000, 666)
-    for (const t of [1000, 1333, 1666]) d.step(1010, 1000, t)
+    for (const t of [1000, 1333]) d.step(1010, 1000, t)
+    expect(d.isCorrecting).toBe(true) // 10 ms ahead: still on the way
+    for (const t of [1666, 2000, 2333]) d.step(998, 1000, t)
+    expect(d.isCorrecting).toBe(false)
+  })
+  it('falls back to the 15 ms band when the drift will not cross zero', () => {
+    // A player that ignores playbackRate must not be corrected forever.
+    const d = new DriftController('continuous')
+    d.step(1100, 1000, 0)
+    let t = 333
+    for (; t < 5000; t += 333) d.step(1010, 1000, t)
+    expect(d.isCorrecting).toBe(true)
+    for (; t < 7000; t += 333) d.step(1010, 1000, t)
     expect(d.isCorrecting).toBe(false)
   })
   it('uses seeks only for players without rate control, rate limited', () => {
@@ -353,19 +365,29 @@ describe('DriftController and the rate start loss (issue #2)', () => {
     expect(meanLearned(1)).toBeLessThan(1.5)
     expect(meanLearned(5)).toBeLessThan(0.5)
   })
-  it('lets the loss correct a viewer who is ahead, without overshooting', () => {
+  it('lets the loss correct a viewer who is ahead, then finishes near zero', () => {
     const { d } = sim(25, 60)
     d.reset() // a fresh window, as after a command; the learned loss stays
-    // Ahead by 20: the start alone brings it to about -5, inside the settle band.
+    // Ahead by 20: the start alone brings it to about -5; a gentle rate finishes the job.
     let drift = 20
     const a = d.step(1000 + drift, 1000, 100_000)
     expect(a.kind).toBe('rate')
     if (a.kind !== 'rate') return
     // The rate leaves Chromium's "same as 1" band, or the loss would not happen.
     expect(Math.abs(a.rate - 1)).toBeGreaterThanOrEqual(0.005 - 1e-9)
-    drift += -25 + (a.rate - 1) * TICK
-    expect(d.step(1000 + drift, 1000, 100_333)).toEqual({ kind: 'rate', rate: 1 })
-    expect(Math.abs(drift)).toBeLessThan(15)
+    let rate = a.rate
+    drift += -25 + (rate - 1) * TICK
+    expect(Math.abs(drift)).toBeLessThan(15) // never worse than where it started
+    for (let k = 1; k < 20 && d.isCorrecting; k++) {
+      const b = d.step(1000 + drift, 1000, 100_000 + k * TICK)
+      if (b.kind === 'rate') {
+        expect(Math.abs(b.rate - 1) <= 0.001 || Math.abs(rate - 1) > 0.001).toBe(true) // no new start
+        rate = b.rate
+      }
+      drift += (rate - 1) * TICK
+    }
+    expect(d.isCorrecting).toBe(false)
+    expect(Math.abs(drift)).toBeLessThan(3)
   })
   it('leaves a viewer behind by less than 15 ms plus the loss alone', () => {
     const { d } = sim(25, 60)
@@ -412,7 +434,8 @@ describe('DriftController and the rate start loss (issue #2)', () => {
         starts: start === -20 ? 0 : 1,
         settled: true,
       })
-      expect(Math.abs(drift)).toBeLessThan(start === -20 ? 21 : 15)
+      // Corrected viewers end near zero, not at the edge of the 15 ms band (issue #37).
+      expect(Math.abs(drift)).toBeLessThan(start === -20 ? 21 : 3)
     }
   })
   it('does not learn across a reset or a long gap', () => {
@@ -430,5 +453,42 @@ describe('DriftController and the rate start loss (issue #2)', () => {
     const { d } = sim(25, 60)
     d.reset()
     expect(d.rateStartLoss).toBeCloseTo(25, 0)
+  })
+})
+
+describe('DriftController settles near zero (issue #37)', () => {
+  /** A player without rate start loss and with reading noise of up to `noise` ms. */
+  function settle(start: number, noise: number, seed = 7) {
+    let x = seed
+    const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647 - 0.5) * 2 * noise
+    const d = new DriftController('continuous')
+    let drift = start
+    let rate = 1
+    let k = 0
+    for (; k < 60; k++) {
+      const a = d.step(1000 + drift + rnd(), 1000, k * 333)
+      if (a.kind === 'rate') rate = a.rate
+      drift += (rate - 1) * 333
+      if (k > 0 && !d.isCorrecting) break
+    }
+    return { drift, ms: k * 333 }
+  }
+  it('brings a viewer behind to within a few ms, not to the band edge', () => {
+    for (const start of [-20, -40, -100]) {
+      const r = settle(start, 0)
+      expect({ start, near: Math.abs(r.drift) < 3 }).toEqual({ start, near: true })
+    }
+  })
+  it('stays near zero with reading noise, and settles within 5 s', () => {
+    for (let seed = 1; seed <= 20; seed++)
+      for (const start of [-40, 40]) {
+        const r = settle(start, 4, seed)
+        expect({ seed, start, near: Math.abs(r.drift) < 6, quick: r.ms <= 5000 }).toEqual({
+          seed,
+          start,
+          near: true,
+          quick: true,
+        })
+      }
   })
 })
