@@ -33,6 +33,9 @@ function good(): Manifest {
         js: ['content-scripts/player.js'],
       },
     ],
+    browser_specific_settings: {
+      gecko: { id: PLACEHOLDER_GECKO_ID, data_collection_permissions: { required: ['none'] } },
+    },
   }
 }
 
@@ -139,6 +142,27 @@ describe('checkManifest for Firefox builds (hardening 17m)', () => {
     expect(checkManifest(firefox('a@b.example', ['personallyIdentifyingInfo']), ctx)).toEqual([
       expect.stringMatching(/data_collection_permissions/),
     ])
+  })
+
+  it('rejects a manifest without the declaration', () => {
+    const m = good()
+    m.browser_specific_settings = { gecko: { id: 'a@b.example' } }
+    expect(checkManifest(m, ctx)).toEqual([expect.stringMatching(/data_collection_permissions/)])
+  })
+
+  it('rejects a manifest without a gecko block, in and outside a release', () => {
+    const m = good()
+    delete m.browser_specific_settings
+    for (const release of [false, true])
+      expect(checkManifest(m, { ...ctx, release })).toEqual([
+        expect.stringMatching(/gecko is missing/),
+      ])
+  })
+
+  it('rejects a gecko block without an id', () => {
+    const m = good()
+    m.browser_specific_settings = { gecko: { data_collection_permissions: { required: ['none'] } } }
+    expect(checkManifest(m, ctx)).toEqual([expect.stringMatching(/gecko id is missing/)])
   })
 })
 

@@ -33,6 +33,8 @@ export default defineConfig({
     browser_specific_settings: {
       gecko: {
         id: process.env.WXT_GECKO_ID || PLACEHOLDER_GECKO_ID,
+        // data_collection_permissions needs Firefox 140; the store linter warns without this.
+        strict_min_version: '140.0',
         // The extension collects and transmits no personal data (Firefox's required declaration).
         data_collection_permissions: { required: ['none'] },
       },

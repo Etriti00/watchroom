@@ -113,14 +113,19 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   if (m.version !== ctx.packageVersion)
     errors.push(`version ${m.version} does not equal package.json ${ctx.packageVersion}`)
 
+  // Every build carries the gecko block (Chrome ignores it), so a missing block or declaration is
+  // an error, not a reason to skip the check.
   const gecko = m.browser_specific_settings?.gecko
-  if (gecko?.data_collection_permissions !== undefined) {
-    const required = gecko.data_collection_permissions.required ?? []
+  if (!gecko) {
+    errors.push('browser_specific_settings.gecko is missing')
+  } else {
+    const required = gecko.data_collection_permissions?.required ?? []
     if (required.length !== 1 || required[0] !== 'none')
       errors.push('gecko data_collection_permissions.required must be exactly ["none"]')
+    if (!gecko.id) errors.push('gecko id is missing')
+    else if (ctx.release && gecko.id === PLACEHOLDER_GECKO_ID)
+      errors.push('gecko id is the placeholder; set WXT_GECKO_ID for a release build')
   }
-  if (ctx.release && gecko && (!gecko.id || gecko.id === PLACEHOLDER_GECKO_ID))
-    errors.push('gecko id is the placeholder; set WXT_GECKO_ID for a release build')
   return errors
 }
 
