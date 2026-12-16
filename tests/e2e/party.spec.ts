@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import {
   MEDIA_URL,
+  currentTimeOffset,
   joinParty,
   lineFitSync,
   loadLink,
@@ -107,6 +108,57 @@ test.describe('watch party', () => {
         })
         .toBe(60)
 
+      await host.ctx.close()
+      await guest.ctx.close()
+    },
+  )
+
+  test(
+    'a viewer a little ahead is corrected, not left there (issue #2)',
+    { tag: '@perf' },
+    async ({ browser }) => {
+      // Starting a correction makes a Chromium player lose about 25 ms (issue #2). The drift
+      // controller used to wait for 40 ms so that loss could not make things worse, and left
+      // a viewer 15 to 40 ms ahead there for good. Ahead, the loss itself helps, so it now
+      // corrects from 15 ms.
+      const host = await newPerson(browser, 'Alex')
+      const guest = await newPerson(browser, 'Sam')
+      const url = await startParty(host.page, 'Alex')
+      await joinParty(guest.page, url, 'Sam')
+      await loadLink(host.page)
+      await guest.page.getByRole('button', { name: 'Allow' }).click()
+      const hv = host.page.getByTestId('room-video')
+      const gv = guest.page.getByTestId('room-video')
+      await expect(gv).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+      await host.page.getByRole('button', { name: 'Play (Space)' }).click()
+      await expect(gv).toHaveJSProperty('paused', false)
+      await expect(hv).toHaveJSProperty('paused', false)
+      await expect
+        .poll(() => hv.evaluate((v: HTMLVideoElement) => v.currentTime))
+        .toBeGreaterThan(3)
+      await waitUntilSettled([host.page, guest.page])
+      const before = await currentTimeOffset(host.page, guest.page)
+
+      // Push the guest about 30 ms ahead: 1.15 for 370 ms gains 55 ms, and leaving rate 1 costs 25.
+      // About one controller tick, so the push and a correction rarely overlap; under the old
+      // 40 ms threshold, so the old controller left it there. Not a seek, which the session
+      // would treat as the user's.
+      await gv.evaluate(async (v: HTMLVideoElement) => {
+        v.playbackRate = 1.15
+        await new Promise((r) => setTimeout(r, 370))
+        v.playbackRate = 1
+      })
+      await waitUntilSettled([host.page, guest.page], 1500, 8000)
+      const after = await currentTimeOffset(host.page, guest.page)
+      test
+        .info()
+        .annotations.push(
+          { type: 'offset before ms', description: before.toFixed(1) },
+          { type: 'offset after ms', description: after.toFixed(1) },
+        )
+      // Each viewer settles within 15 ms of the room timeline, so two can be a little more than
+      // 15 ms apart; the old controller left this one about 30 ms ahead.
+      expect(Math.abs(after)).toBeLessThan(22)
       await host.ctx.close()
       await guest.ctx.close()
     },

@@ -25,7 +25,10 @@ class FakePlayer implements PlayerAdapter {
     this.position = ms
     this.emit('seeked')
   }
-  setRate = () => {}
+  rates: number[] = []
+  setRate = (rate: number) => {
+    this.rates.push(rate)
+  }
   on(event: PlayerEvent, cb: () => void) {
     this.listeners.set(event, [...(this.listeners.get(event) ?? []), cb])
     return () => {}
@@ -37,6 +40,8 @@ class FakePlayer implements PlayerAdapter {
 
 function setup() {
   let now = 1_000
+  // The session's tick loop: run with tick(), which fires the timers due so far.
+  const timers: Array<() => void> = []
   const sent: Array<{ a: string; p: number }> = []
   const statuses: string[] = []
   const player = new FakePlayer()
@@ -48,7 +53,7 @@ function setup() {
     sendStatus: (s, sync) => statuses.push(`${s}|${sync}`),
     onBlocked: () => {},
     onAutoplayBlocked: () => {},
-    setTimeout: () => null,
+    setTimeout: (cb) => (timers.push(cb), null),
     clearTimeout: () => {},
   })
   const state = (over: Partial<PlaybackState>): PlaybackState => ({
@@ -63,7 +68,8 @@ function setup() {
     waitingFor: [],
     ...over,
   })
-  return { player, session, sent, statuses, state, advance: (ms: number) => (now += ms) }
+  const tick = () => timers.splice(0).forEach((cb) => cb())
+  return { player, session, sent, statuses, state, tick, advance: (ms: number) => (now += ms) }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -110,5 +116,27 @@ describe('SyncSession status reports', () => {
     session.resendStatus()
     // The same status twice: an unchanged report is not suppressed when explicitly requested.
     expect(statuses).toEqual(['ready|in_sync', 'ready|in_sync'])
+  })
+})
+
+describe('SyncSession drift correction', () => {
+  it('returns the player to rate 1 when the drift controller seeks', async () => {
+    // Otherwise a correction rate of up to 5 percent survives the seek, while the controller
+    // believes the player is at 1 and expects the next start to cost the rate start loss.
+    const { player, session, state, tick, advance } = setup()
+    player.paused = false
+    session.apply(state({ playing: true, revision: 2 }))
+    await flush()
+    advance(1000)
+    player.position = 1100 // 100 ms ahead: a rate correction starts
+    tick()
+    expect(player.rates.at(-1)).toBeLessThan(1)
+    advance(400)
+    player.position = 1400 + 3000 // a stall or jump: the controller seeks
+    tick()
+    await flush()
+    expect(player.position).toBe(1400)
+    expect(player.rates.at(-1)).toBe(1)
+    session.dispose()
   })
 })

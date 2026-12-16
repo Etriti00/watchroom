@@ -165,17 +165,13 @@ describe('ClockEstimator', () => {
 
 describe('DriftController', () => {
   it('ignores small drift', () => {
-    expect(new DriftController('continuous').step(1015, 1000, 0)).toEqual({ kind: 'none' })
+    expect(new DriftController('continuous').step(1010, 1000, 0)).toEqual({ kind: 'none' })
   })
-  it('leaves drift under 40 ms alone, since starting a rate change costs more than that', () => {
-    // Leaving rate 1 makes an HTML5 player lose 30 to 50 ms at once (issue #2), so correcting
-    // a viewer 35 ms behind would first leave it further behind.
-    expect(new DriftController('continuous').step(1035, 1000, 0)).toEqual({ kind: 'none' })
-    expect(new DriftController('continuous').step(965, 1000, 0)).toEqual({ kind: 'none' })
-  })
-  it('starts correcting at 40 ms of drift', () => {
-    const ahead = new DriftController('continuous').step(1040, 1000, 0)
-    const behind = new DriftController('continuous').step(960, 1000, 0)
+  it('starts correcting at 15 ms of drift while no rate start loss is known', () => {
+    expect(new DriftController('continuous').step(1014, 1000, 0)).toEqual({ kind: 'none' })
+    expect(new DriftController('continuous').step(986, 1000, 0)).toEqual({ kind: 'none' })
+    const ahead = new DriftController('continuous').step(1015, 1000, 0)
+    const behind = new DriftController('continuous').step(985, 1000, 0)
     expect(ahead.kind === 'rate' && ahead.rate < 1).toBe(true)
     expect(behind.kind === 'rate' && behind.rate > 1).toBe(true)
   })
@@ -203,6 +199,16 @@ describe('DriftController', () => {
     const d = new DriftController('none')
     expect(d.step(1500, 1000, 10_000).kind).toBe('seek')
     expect(d.step(1500, 1000, 11_000).kind).toBe('none')
+  })
+  it('does not leave the rate behind after its own hard seek', () => {
+    const d = new DriftController('continuous')
+    expect(d.step(1100, 1000, 0).kind).toBe('rate')
+    expect(d.step(3000, 1000, 333)).toEqual({ kind: 'seek', toMs: 1000 })
+    // The session resets the player to rate 1 on a seek action, so the next start pays the loss
+    // again and is measured as one.
+    expect(d.step(1100, 1000, 3000).kind).toBe('rate')
+    expect(d.step(1100 + 333 * d.lastRate - 25, 1333, 3333).kind).toBe('rate')
+    expect(d.rateStartLoss).toBeCloseTo(25, 0)
   })
   it('classifies sync status for the UI', () => {
     expect(classifySync(50, false)).toBe('in_sync')
@@ -272,5 +278,157 @@ describe('waitDecision', () => {
       ],
     })
     expect(d).toEqual({ kind: 'pause', waitingFor: ['b'] })
+  })
+})
+
+/**
+ * Leaving rate 1 makes a Chromium player lose about 25 ms, once (issue #2): measured 24 to 26 ms
+ * for every rate from 0.998 down and 1.01 up, with and without sound, in Chromium and its
+ * headless shell. Rates within 0.001 of 1 count as 1; changes between other rates cost nothing.
+ */
+describe('DriftController and the rate start loss (issue #2)', () => {
+  const TICK = 333
+  /** Drives a controller over a player that loses `loss` ms whenever it leaves rate 1. */
+  function sim(loss: number, startDrift: number, ticks = 30) {
+    const d = new DriftController('continuous')
+    let drift = startDrift
+    let rate = 1
+    const drifts: number[] = []
+    let starts = 0
+    for (let k = 0; k < ticks; k++) {
+      const a = d.step(1000 + drift, 1000, k * TICK)
+      if (a.kind === 'rate') {
+        if (Math.abs(rate - 1) <= 0.001 && Math.abs(a.rate - 1) > 0.001) {
+          drift -= loss
+          starts++
+        }
+        rate = a.rate
+      }
+      drift += (rate - 1) * TICK
+      drifts.push(drift)
+    }
+    return { d, drifts, starts, final: drift }
+  }
+
+  it('learns the loss from the first correction', () => {
+    expect(sim(25, 60).d.rateStartLoss).toBeCloseTo(25, 0)
+    expect(sim(0, 60).d.rateStartLoss).toBeCloseTo(0, 0)
+  })
+  it('throws away a measurement no rate change explains, instead of learning it', () => {
+    // A stall or a jump right after the start is not the rate change.
+    expect(sim(500, 60).d.rateStartLoss).toBe(0)
+    expect(sim(-40, 60).d.rateStartLoss).toBe(0)
+    const { d } = sim(25, 60)
+    d.reset()
+    d.step(1060, 1000, 50_000)
+    d.step(1060 - 300 + (d.lastRate - 1) * 333, 1000, 50_333) // a 300 ms stall
+    expect(d.rateStartLoss).toBeCloseTo(25, 0)
+  })
+  it('does not measure after more than one tick, such as across one the session skipped', () => {
+    const d = new DriftController('continuous')
+    d.step(1060, 1000, 0)
+    d.step(1060 - 25 + (d.lastRate - 1) * 666, 1000, 666)
+    expect(d.rateStartLoss).toBe(0)
+  })
+  it('learns about 0 from noise when there is no loss, and less biased with each correction', () => {
+    // The reported loss is clamped at 0, so one noisy measurement reads slightly positive; the
+    // signed average removes that as corrections add up.
+    let seed = 1
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const noise = () => (rnd() + rnd() + rnd() - 1.5) * 4 // about 2 ms standard deviation
+    const meanLearned = (corrections: number) => {
+      let total = 0
+      for (let r = 0; r < 200; r++) {
+        const d = new DriftController('continuous')
+        for (let c = 0; c < corrections; c++) {
+          d.reset()
+          const t0 = c * 100_000
+          d.step(1060 + noise(), 1000, t0)
+          d.step(1060 + (d.lastRate - 1) * 333 + noise(), 1000, t0 + 333)
+        }
+        total += d.rateStartLoss
+      }
+      return total / 200
+    }
+    expect(meanLearned(1)).toBeLessThan(1.5)
+    expect(meanLearned(5)).toBeLessThan(0.5)
+  })
+  it('lets the loss correct a viewer who is ahead, without overshooting', () => {
+    const { d } = sim(25, 60)
+    d.reset() // a fresh window, as after a command; the learned loss stays
+    // Ahead by 20: the start alone brings it to about -5, inside the settle band.
+    let drift = 20
+    const a = d.step(1000 + drift, 1000, 100_000)
+    expect(a.kind).toBe('rate')
+    if (a.kind !== 'rate') return
+    // The rate leaves Chromium's "same as 1" band, or the loss would not happen.
+    expect(Math.abs(a.rate - 1)).toBeGreaterThanOrEqual(0.005 - 1e-9)
+    drift += -25 + (a.rate - 1) * TICK
+    expect(d.step(1000 + drift, 1000, 100_333)).toEqual({ kind: 'rate', rate: 1 })
+    expect(Math.abs(drift)).toBeLessThan(15)
+  })
+  it('leaves a viewer behind by less than 15 ms plus the loss alone', () => {
+    const { d } = sim(25, 60)
+    d.reset()
+    expect(d.step(1000 - 39, 1000, 100_000)).toEqual({ kind: 'none' })
+    d.reset()
+    expect(d.step(1000 - 40, 1000, 100_333).kind).toBe('rate')
+  })
+  it('starts an ahead correction at half the loss when that exceeds 15 ms', () => {
+    const { d } = sim(50, 80)
+    expect(d.rateStartLoss).toBeCloseTo(50, 0)
+    d.reset()
+    expect(d.step(1000 + 24, 1000, 100_000)).toEqual({ kind: 'none' })
+    expect(d.step(1000 + 25, 1000, 100_333).kind).toBe('rate')
+  })
+  it('aims the first rate at the drift left after the loss', () => {
+    const { d } = sim(25, 60)
+    d.reset()
+    const a = d.step(1000 + 60, 1000, 100_000)
+    // 60 ms ahead, 25 of it removed by the loss: the rate corrects the other 35.
+    expect(a.kind === 'rate' && a.rate).toBeCloseTo(1 - 35 / 1000, 2)
+    expect(d.smoothed).toBeCloseTo(35, 0)
+  })
+  it('converges without hunting, ahead or behind, once the loss is learned', () => {
+    for (const start of [100, 60, 30, 20, -20, -45, -100, -300]) {
+      const { d } = sim(25, 200)
+      d.reset()
+      let drift = start
+      let rate = 1
+      let starts = 0
+      for (let k = 0; k < 40; k++) {
+        const a = d.step(1000 + drift, 1000, 100_000 + k * TICK)
+        if (a.kind === 'rate') {
+          if (Math.abs(rate - 1) <= 0.001 && Math.abs(a.rate - 1) > 0.001) {
+            drift -= 25
+            starts++
+          }
+          rate = a.rate
+        }
+        drift += (rate - 1) * TICK
+      }
+      expect({ start, starts, settled: rate === 1 }).toEqual({
+        start,
+        starts: start === -20 ? 0 : 1,
+        settled: true,
+      })
+      expect(Math.abs(drift)).toBeLessThan(start === -20 ? 21 : 15)
+    }
+  })
+  it('does not learn across a reset or a long gap', () => {
+    const d = new DriftController('continuous')
+    d.step(1100, 1000, 0)
+    d.reset()
+    d.step(900, 1000, 333)
+    expect(d.rateStartLoss).toBe(0)
+    const e = new DriftController('continuous')
+    e.step(1100, 1000, 0)
+    e.step(900, 1000, 5000)
+    expect(e.rateStartLoss).toBe(0)
+  })
+  it('keeps the learned loss across a reset', () => {
+    const { d } = sim(25, 60)
+    d.reset()
+    expect(d.rateStartLoss).toBeCloseTo(25, 0)
   })
 })

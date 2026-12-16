@@ -46,7 +46,11 @@ class World {
   }
 }
 
-/** Simulated HTML5 like player with start latency and seek latency. */
+/**
+ * Simulated HTML5 like player with start latency and seek latency. `rateStartLossMs` models
+ * Chromium (issue #2): changing playbackRate away from 1 puts the player that far behind, about
+ * 100 ms later, once. Rates within 0.001 of 1 count as 1; changes between other rates cost nothing.
+ */
 class SimPlayer implements PlayerAdapter {
   readonly id = 'sim'
   readonly rate = 'continuous' as const
@@ -56,9 +60,11 @@ class SimPlayer implements PlayerAdapter {
   private r = 1
   private startAt: number | null = null
   private handlers = new Map<PlayerEvent, Set<() => void>>()
+  rateStarts = 0
   constructor(
     private world: World,
     private startLatency: () => number,
+    private rateStartLossMs = 0,
   ) {}
   private advance(): void {
     const now = this.world.t
@@ -93,6 +99,11 @@ class SimPlayer implements PlayerAdapter {
   }
   setRate(r: number): void {
     this.advance()
+    if (Math.abs(this.r - 1) <= 0.001 && Math.abs(r - 1) > 0.001) {
+      this.rateStarts++
+      const loss = this.rateStartLossMs
+      if (loss) this.world.schedule(100, () => (this.advance(), (this.pos -= loss)))
+    }
     this.r = r
   }
   on(ev: PlayerEvent, cb: () => void): () => void {
@@ -111,7 +122,13 @@ interface SimClient {
   session: SyncSession
 }
 
-function runScenario(opts: { seed: number; baseRtt: number; jitter: number; clients: number }) {
+function runScenario(opts: {
+  seed: number
+  baseRtt: number
+  jitter: number
+  clients: number
+  rateStartLossMs?: number
+}) {
   const rand = rng(opts.seed)
   const world = new World()
   let state: PlaybackState = {
@@ -137,7 +154,7 @@ function runScenario(opts: { seed: number; baseRtt: number; jitter: number; clie
     const skew = (rand() - 0.5) * 10_000
     const oneWay = () => opts.baseRtt / 2 + rand() * opts.jitter
     const clock = new ClockEstimator()
-    const player = new SimPlayer(world, () => 20 + rand() * 60)
+    const player = new SimPlayer(world, () => 20 + rand() * 60, opts.rateStartLossMs)
     const now = () => world.t + skew
     const session = new SyncSession(player, {
       now,
@@ -191,7 +208,12 @@ function runScenario(opts: { seed: number; baseRtt: number; jitter: number; clie
     const pos = clients.map((c) => c.player.getPosition())
     afterSeek.push(Math.max(...pos) - Math.min(...pos))
   }
-  return { steady: p95(offsets), afterSeek: p95(afterSeek) }
+  return {
+    steady: p95(offsets),
+    afterSeek: p95(afterSeek),
+    worst: Math.max(...offsets, ...afterSeek),
+    rateStarts: clients.reduce((n, c) => n + c.player.rateStarts, 0),
+  }
 }
 
 describe('multi client sync simulation', () => {
@@ -199,6 +221,19 @@ describe('multi client sync simulation', () => {
     const r = runScenario({ seed: 1, baseRtt: 40, jitter: 15, clients: 4 })
     expect(r.steady).toBeLessThan(50)
     expect(r.afterSeek).toBeLessThan(50)
+  })
+  it('keeps viewers within 15 ms when leaving rate 1 costs 25 ms, without hunting (issue #2)', () => {
+    for (let seed = 1; seed <= 8; seed++) {
+      const clients = 4
+      const r = runScenario({ seed, baseRtt: 40, jitter: 15, clients, rateStartLossMs: 25 })
+      expect({ seed, p95: r.steady < 15, worst: r.worst < 20 }).toEqual({
+        seed,
+        p95: true,
+        worst: true,
+      })
+      // One correction per viewer to converge after joining; a hunting controller starts more.
+      expect(r.rateStarts).toBeLessThanOrEqual(clients)
+    }
   })
   it('keeps transatlantic viewers within 50 ms at p95', () => {
     const r = runScenario({ seed: 7, baseRtt: 150, jitter: 30, clients: 3 })
