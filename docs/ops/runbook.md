@@ -4,7 +4,7 @@ What to do when something breaks. Every step names its command or console path, 
 
 ## First five minutes
 
-1. Is the service up? `curl -s https://<app origin>/health/live` returns `{"status":"ok"}`. `curl -s -o /dev/null -w '%{http_code}' https://<app origin>/health/ready` returns `200`. A `503` from ready means a required secret or variable is missing (hardening spec section 14), so the Worker refuses to create rooms on purpose.
+1. Is the service up? `curl -s https://<app origin>/health/live` returns `{"status":"ok"}`. `curl -s -o /dev/null -w '%{http_code}' https://<app origin>/health/ready` returns `200`. A `503` from ready means a required secret or variable is missing (hardening spec section 14), a test only override is set, or the Durable Object cannot be reached. The Workers Logs line `ready.unavailable` names the setting when it is configuration.
 2. Did something just change? `pnpm --filter @watchroom/room exec wrangler deployments list` shows the last 10 deployments with their times. A deploy shortly before the symptom is the first suspect. Roll it back (below), then investigate.
 3. Errors: Cloudflare dashboard, Workers & Pages, `watchroom`, Logs (Workers Logs). Filter on `level = "error"`. Lines carry `roomHash`, `requestId` and `connId`, never names, tokens or room ids.
 
@@ -14,18 +14,19 @@ The issue names the step that failed and links the run. The probe already retrie
 
 | Step | Check | Likely fix |
 |---|---|---|
-| `create` | `curl` the ready endpoint (above) | `503`: set the missing secret (owner checklist). `401` in the run log: the GitHub secret `PROBE_CODE` and the Worker secret differ; set both again from one generated value. `429`: the probe hit a rate limit. |
-| `hello_a`, `hello_b` | Workers Logs around the run time, `ws.open` and `hello` lines | Origin not allowed: `PROBE_ORIGIN` must be in the Worker's `APP_ORIGINS`. Otherwise a Durable Object error: roll back. |
-| `clock` | Rerun the workflow (Actions, Probe, Run workflow) | Runner network trouble if the rerun passes. If it fails again, look at the Cloudflare status page. |
+| `create` | The probe prints only the step name, so reproduce it: `curl -s -i -X POST https://<app origin>/v1/rooms -H 'content-type: application/json' -H 'origin: https://<app origin>' -d '{"code":"<PROBE_CODE>"}'` | `201`: the failure was transient. `403` "Creation code required": the GitHub secret and the Worker secret `PROBE_CODE` differ, so set both again from one value (owner checklist, GitHub step 4). `503` with a `create.misconfigured` log line: a required secret is missing. `429`: rate limited. |
+| `hello_a`, `hello_b` | Workers Logs around the run time: `ws.origin_rejected`, `hello.fail` | `ws.origin_rejected`: `PROBE_ORIGIN` must be the Worker's own origin or listed in `APP_ORIGINS`. `hello.fail` names its reason (below). Otherwise a Durable Object error: roll back. |
+| `clock` | Rerun the workflow (Actions, Probe, Run workflow) | Runner network trouble if the rerun passes. If it fails again, check the Cloudflare status page. |
 | `load`, `play` | Run the probe by hand with `PROBE_RETRIES=0` (`docs/ops/probe.md`) and compare | Sync broken by a deploy: roll back. |
-
+| `config` | The repository variables | `PROBE_URL` or `PROBE_ORIGIN` is not a valid URL (`gh variable list`). |
+| `unknown` (the log says `FAILED probe`) | The run log | An error outside any named step, usually a bug in the probe script. Fix it in a PR. |
 Recovery is automatic: the next passing run closes the issue. If the probe is wrong rather than the service, fix the probe in a PR. Never just disable it.
 
 ## Per alert
 
-* `hello_failure_rate`: group the hello query by `blob2`. The reasons are set in `helloFail` calls in `workers/room/src/room.ts`. `fail:not_found`, `fail:locked`, `fail:full`, `fail:banned` and `fail:too_many` are people meeting the room's rules (expired links, locked or full rooms), not faults, unless one suddenly dominates. `fail:invalid_token` in bulk means clients hold tokens the room no longer knows, for example after its storage was lost. `fail:version` means an old extension build is still in use, so publish the current zips. `fail:hello_timeout` or `fail:hello_required` in bulk means clients connect but never finish joining: roll back the last deploy.
+* `hello_failure_rate`: group the hello query by `blob2`. The reasons are set in `helloFail` calls in `workers/room/src/room.ts`. `fail:not_found`, `fail:locked`, `fail:full`, `fail:banned`, `fail:too_many` and `fail:duplicate` are people meeting the room's rules (expired links, locked or full rooms), not faults, unless one suddenly dominates. `fail:invalid_token` in bulk means clients hold tokens the room no longer knows, for example after its storage was lost. `fail:version` means an old extension build is still in use, so publish the current zips. `fail:hello_timeout` or `fail:hello_required` in bulk means clients connect but never finish joining: roll back the last deploy.
 * `control_lead_p95`: high lead means controls reach members late. Compare with `http` latency. If both are high, the platform is slow (status page); if only controls are, roll back the last deploy.
-* `http_5xx_rate`: group by route. Errors on `/v1/rooms` with a `503` while ready is also `503`: a missing secret. Otherwise read the error lines in Workers Logs by `requestId`, then roll back if a deploy is involved.
+* `http_5xx_rate`: group by route. The metric only records the class `5xx`, so read Workers Logs for the cause: `create.misconfigured` means a missing secret (ready is `503` too), and `worker.route` errors carry a `requestId`. Roll back if a deploy is involved.
 * `abnormal_close_spike`: group by close code. `4429` (abuse) or `4408` (hello timeout, pending eviction) in bulk suggests a flood. Limits already absorb it (hardening 17j2), so watch the request quota. `1006` or `1011` in bulk: platform or Worker crashes, so roll back.
 * `sync_quality` and `join_to_in_sync_p95`: playback is out of sync for web clients. Check that the last deploy did not touch `packages/sync-core`. If it did, roll back; if not, run the sync latency E2E suite locally against `main`.
 * `probe_failed`: see above.

@@ -19,17 +19,18 @@ There are no `host_permissions`, no `tabs`, `cookies`, `webRequest` or `download
 
 ## Privacy
 
-The extension's background script holds one WebSocket to the Watchroom room server (only the configured app origin; `apps/extension/src/shared.ts`). Over it the extension sends:
+The extension's background script opens one WebSocket to the Watchroom room server for each streaming tab bound to a party, and only to the configured app origin (`wsUrlAllowed` in `apps/extension/src/shared.ts`). Over it the extension sends:
 
 * the display name typed for the party, and the member token issued by the server;
 * the title being shared: its site id, content id, canonical watch URL and page title;
 * play, pause and seek actions with positions, plus the player's sync status, drift and round trip time;
 * chat messages and reactions typed in the overlay;
-* whether the tab is hidden.
+* whether the tab is hidden;
+* technical data: the client kind and extension version (in `hello`) and clock timestamps (in `ping`). Like any connection, the server also sees the IP address and the browser's User-Agent. The Worker uses the address (an IPv6 address cut to its /64) in memory for rate limits, the room receives only a keyed hash of it for connection limits, and neither logs it (`workers/room/src/ipkey.ts`, hardening 17c and 17j2).
 
 It sends nothing else, and nothing to any other host: there is no other network code. Room data is kept until 24 hours after the room goes idle (parent design, privacy).
 
-**Firefox:** the declared categories are the list `DATA_COLLECTION_REQUIRED` in `scripts/lib/extension-policy.ts`. The manifest and the release check both read it, so it is the only place to change. The categories against the list above are being settled in issue #30 and PR #32. Declared categories appear in Firefox's install prompt and must be accepted by the user.
+**Firefox:** the declared categories are the list `DATA_COLLECTION_REQUIRED` in `scripts/lib/extension-policy.ts` (issue #30). The manifest and the release check both read it, so it is the only place to change. It declares `websiteActivity` (play, pause, seek and sync status), `browsingActivity` (the shared title's watch URL, content id and page title) and `personalCommunications` (chat and reactions). The display name is a party nickname and is not declared as personal information (owner decision). Nothing is optional. Declared categories appear in Firefox's install prompt and must be accepted by the user.
 
 **Chrome:** in the dashboard's Privacy practices tab, give the single purpose ("watch videos on streaming sites in sync with friends in a party"), a justification per permission (table above), "No, I am not using remote code", and tick the data categories that match the list above. The policy requires a privacy policy for any product that handles user data, so one is needed. Its disclosures must match the privacy policy page.
 

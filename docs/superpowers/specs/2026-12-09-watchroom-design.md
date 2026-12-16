@@ -381,7 +381,7 @@ Envelope: JSON object with required `t` (type). Fields marked `?` are optional. 
 | `hello` | `pv: [min,max]`, `client: {kind: "web"\|"ext", ver, role: "ui"\|"player"}`, `name`, `token?`, `claim?`, `create?`, `resume?: {lastRevision, lastChatSeq}`, `pw?` (reserved) | First message on every connection. No token means a new member; a token means an existing member (resume or second connection) |
 | `ping` | `i: number`, `c: number` | Clock sync; `c` is the client send time |
 | `ctl` | `id`, `a: "play"\|"pause"\|"seek"\|"rate"\|"load"`, `p?` position ms, `r?` rate, `m?: {mediaId, title?, source?}`, `br` base revision | A control action |
-| `status` | `s: "ready"\|"buffering"\|"seeking"\|"ad"\|"wrong_title"\|"no_player"`, `sync: "in_sync"\|"behind"\|"ahead"\|"resyncing"`, `d?` drift ms, `rtt?`, `mid?` current mediaId, `voice?: {mic: bool, cam: bool}` | Player and sync status, sent on change |
+| `status` | `s: "ready"\|"buffering"\|"seeking"\|"ad"\|"wrong_title"\|"no_player"`, `sync: "in_sync"\|"behind"\|"ahead"\|"resyncing"`, `d?` drift ms, `rtt?`, `mid?` (deprecated: no longer sent, still accepted from older clients, issue #30), `voice?: {mic: bool, cam: bool}` | Player and sync status, sent on change |
 | `tel` | `w` window ms, `d50`, `d95`, `rtt`, `seeks`, `rateAdj`, `late` | Aggregated sync telemetry every 10 s; not relayed to others |
 | `presence` | `a: "active"\|"away"` | Tab visibility based presence |
 | `chat` | `cid`, `text` | Chat message |
