@@ -18,8 +18,10 @@ The issue names the step that failed and links the run. The probe already retrie
 | `hello_a`, `hello_b` | Workers Logs around the run time: `ws.origin_rejected`, `hello.fail` | `ws.origin_rejected`: `PROBE_ORIGIN` must be the Worker's own origin or listed in `APP_ORIGINS`. `hello.fail` names its reason (below). Otherwise a Durable Object error: roll back. |
 | `clock` | Rerun the workflow (Actions, Probe, Run workflow) | Runner network trouble if the rerun passes. If it fails again, check the Cloudflare status page. |
 | `load`, `play` | Run the probe by hand with `PROBE_RETRIES=0` (`docs/ops/probe.md`) and compare | Sync broken by a deploy: roll back. |
-| `config` | The repository variables | `PROBE_URL` or `PROBE_ORIGIN` is not a valid URL (`gh variable list`). |
-| `unknown` (the log says `FAILED probe`) | The run log | An error outside any named step, usually a bug in the probe script. Fix it in a PR. |
+| `config` | The repository variables (`gh variable list`) | `PROBE_URL` is not a valid URL and `PROBE_ORIGIN` is empty. A wrong `PROBE_ORIGIN` shows up as a `hello_a` failure with `ws.origin_rejected` instead. |
+| `probe` | The run log | An error outside any named step, usually a bug in the probe script. Fix it in a PR. |
+| `unknown` | The run log | The job printed no `FAILED` line at all: it timed out or failed during setup, before the probe ran. Rerun it; if it repeats, read the failing setup step. |
+
 Recovery is automatic: the next passing run closes the issue. If the probe is wrong rather than the service, fix the probe in a PR. Never just disable it.
 
 ## Per alert
