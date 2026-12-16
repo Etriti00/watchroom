@@ -13,6 +13,8 @@ export interface ContentScript {
 
 export interface Manifest {
   version?: string
+  icons?: Record<string, string>
+  action?: { default_title?: string; default_icon?: Record<string, string> }
   minimum_chrome_version?: string
   permissions?: string[]
   host_permissions?: unknown
@@ -51,6 +53,58 @@ export const DATA_COLLECTION_REQUIRED: readonly string[] = [
   'browsingActivity',
   'personalCommunications',
 ]
+
+/** Icon sizes every build ships: toolbar (16, 32), extension pages (48), store and install (128). */
+export const ICON_SIZES: readonly number[] = [16, 32, 48, 128]
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const PNG_RGBA = 6
+
+/** Width, height and colour type from a PNG's IHDR chunk, or null if the bytes are not a PNG. */
+export function pngHeader(
+  bytes: Uint8Array,
+): { width: number; height: number; colorType: number } | null {
+  if (bytes.length < 26 || PNG_SIGNATURE.some((b, i) => bytes[i] !== b)) return null
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  const isIhdr = v.getUint32(8) === 13 && String.fromCharCode(...bytes.subarray(12, 16)) === 'IHDR'
+  if (!isIhdr) return null
+  return { width: v.getUint32(16), height: v.getUint32(20), colorType: bytes[25]! }
+}
+
+/**
+ * The manifest names one square RGBA PNG per size in `ICON_SIZES`, and the toolbar button uses the
+ * same set. The Chrome Web Store needs the 128 px icon inside the zip; transparency keeps the
+ * rounded mark from sitting on a white square. `read` returns a file's bytes, or null if absent.
+ */
+export function checkIcons(m: Manifest, read: (file: string) => Uint8Array | null): string[] {
+  const errors: string[] = []
+  const icons = m.icons ?? {}
+  const sizes = Object.keys(icons)
+    .map(Number)
+    .sort((a, b) => a - b)
+  if (JSON.stringify(sizes) !== JSON.stringify(ICON_SIZES))
+    errors.push(
+      `icons must name ${ICON_SIZES.join(', ')} px, got ${JSON.stringify(m.icons ?? null)}`,
+    )
+  if (!m.icons || JSON.stringify(m.action?.default_icon) !== JSON.stringify(m.icons))
+    errors.push('action.default_icon must equal icons')
+  for (const size of ICON_SIZES) {
+    const file = icons[String(size)]
+    if (!file) continue
+    const head = (() => {
+      const bytes = read(file)
+      return bytes ? pngHeader(bytes) : null
+    })()
+    if (!head) errors.push(`icon ${file} is missing or not a PNG`)
+    else if (head.width !== size || head.height !== size)
+      errors.push(`icon ${file} is ${head.width}x${head.height}, expected ${size}x${size}`)
+    else if (head.colorType !== PNG_RGBA)
+      errors.push(
+        `icon ${file} has no alpha channel (PNG colour type ${head.colorType}, expected ${PNG_RGBA})`,
+      )
+  }
+  return errors
+}
 
 export interface ManifestContext {
   /** `SITE_MATCHES` from apps/extension/src/sites.ts, the single source of supported hosts. */

@@ -8,6 +8,7 @@ import { gzipSync } from 'node:zlib'
 import { SITE_MATCHES } from '../apps/extension/src/sites.ts'
 import {
   checkBudgets,
+  checkIcons,
   checkManifest,
   scanBundle,
   type BudgetRow,
@@ -66,8 +67,20 @@ function checkExtension(dir: string): string[] {
     .map((s) => s.trim())
     .filter(Boolean)
   if (!appOrigins.length) errors.push('WXT_APP_ORIGINS must name the app origins the build trusts')
+  const manifest = readJson<Manifest>(join(dir, 'manifest.json'))
   errors.push(
-    ...checkManifest(readJson<Manifest>(join(dir, 'manifest.json')), {
+    ...checkIcons(manifest, (file) => {
+      try {
+        return readFileSync(join(dir, file))
+      } catch (e) {
+        // A missing file is reported as "missing or not a PNG"; any other read error is a real fault.
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+        throw e
+      }
+    }).map((e) => `manifest: ${e}`),
+  )
+  errors.push(
+    ...checkManifest(manifest, {
       siteMatches: SITE_MATCHES,
       appOrigins,
       packageVersion: pkg.version,

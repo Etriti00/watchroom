@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   checkBudgets,
+  checkIcons,
   checkManifest,
+  pngHeader,
+  ICON_SIZES,
   scanBundle,
   DATA_COLLECTION_REQUIRED,
   PLACEHOLDER_GECKO_ID,
@@ -254,6 +257,78 @@ describe('checkBudgets', () => {
     expect(checkBudgets({ 'new.js': 10 }, budgets).errors).toEqual([
       'new.js has no budget',
       'budget for player.js matches no built file',
+    ])
+  })
+})
+
+/** A minimal PNG: signature, then an IHDR chunk with the given size and colour type. */
+function png(width: number, height: number, colorType = 6): Uint8Array {
+  const ihdr = new Uint8Array(25)
+  const v = new DataView(ihdr.buffer)
+  v.setUint32(0, 13)
+  ihdr.set([0x49, 0x48, 0x44, 0x52], 4) // IHDR
+  v.setUint32(8, width)
+  v.setUint32(12, height)
+  ihdr[16] = 8 // bit depth
+  ihdr[17] = colorType
+  const sig = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+  // Only the header is read, so no image data or CRCs follow: this is not a decodable PNG.
+  return new Uint8Array([...sig, ...ihdr])
+}
+
+describe('pngHeader', () => {
+  it('reads the size and colour type', () => {
+    expect(pngHeader(png(128, 96, 6))).toEqual({ width: 128, height: 96, colorType: 6 })
+  })
+
+  it('rejects files that are not PNG', () => {
+    expect(pngHeader(new TextEncoder().encode('<svg></svg>'))).toBeNull()
+    const badLength = png(16, 16)
+    badLength[11] = 14 // IHDR must be 13 bytes long
+    expect(pngHeader(badLength)).toBeNull()
+    expect(pngHeader(new Uint8Array(10))).toBeNull()
+  })
+})
+
+describe('checkIcons (store icons)', () => {
+  const icons = Object.fromEntries(ICON_SIZES.map((s) => [String(s), `icon/${s}.png`]))
+  const files = new Map(ICON_SIZES.map((s) => [`icon/${s}.png`, png(s, s)]))
+  const read = (f: string) => files.get(f) ?? null
+  // The toolbar button's icons are passed separately: a default parameter would turn an explicit
+  // `undefined` back into `i`, hiding the case where the button has no icons.
+  const withIcons = (
+    i: Record<string, string> | undefined,
+    action: Record<string, string> | undefined,
+  ): Manifest => ({ icons: i, action: { default_icon: action } })
+
+  it('accepts every size as a square RGBA PNG, also used by the toolbar button', () => {
+    expect(ICON_SIZES).toEqual([16, 32, 48, 128])
+    expect(checkIcons(withIcons(icons, icons), read)).toEqual([])
+  })
+
+  it('requires the icons, each size, and the toolbar button to use them', () => {
+    expect(checkIcons(withIcons(undefined, undefined), read)).toEqual([
+      expect.stringMatching(/icons must name 16, 32, 48, 128/),
+      expect.stringMatching(/action.default_icon must equal icons/),
+    ])
+    const { '48': _dropped, ...without48 } = icons
+    expect(checkIcons(withIcons(without48, without48), read)).toContainEqual(
+      expect.stringMatching(/icons must name 16, 32, 48, 128/),
+    )
+    expect(checkIcons(withIcons(icons, undefined), read)).toEqual([
+      expect.stringMatching(/action.default_icon must equal icons/),
+    ])
+  })
+
+  it('rejects a missing file, a wrong size, and an icon without transparency', () => {
+    const bad = new Map(files)
+    bad.delete('icon/16.png')
+    bad.set('icon/32.png', png(48, 48))
+    bad.set('icon/128.png', png(128, 128, 2))
+    expect(checkIcons(withIcons(icons, icons), (f) => bad.get(f) ?? null)).toEqual([
+      'icon icon/16.png is missing or not a PNG',
+      'icon icon/32.png is 48x48, expected 32x32',
+      'icon icon/128.png has no alpha channel (PNG colour type 2, expected 6)',
     ])
   })
 })
