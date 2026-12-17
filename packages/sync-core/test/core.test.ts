@@ -543,13 +543,39 @@ describe('DriftController settles near zero (issue #37)', () => {
     expect(Math.abs(drift)).toBeLessThan(5)
     expect(starts).toBe(1)
   })
+  it('ends a correction the drift overshoots by more than the band, without a hard seek (review round 3 of #40)', () => {
+    // A stall or a clock step can move the drift past zero mid correction: 60 ms ahead, then -50.
+    const TICK = 333
+    const cases: [start: number, jump: number][] = [
+      [60, -50],
+      [-60, 120],
+    ]
+    for (const [start, jump] of cases) {
+      const d = new DriftController('continuous')
+      let drift = start
+      let rate = 1
+      let seeks = 0
+      for (let k = 0; k < 40; k++) {
+        if (k === 2) drift += jump
+        const a = d.step(1000 + drift, 1000, k * TICK)
+        if (a.kind === 'seek') seeks++
+        if (a.kind === 'rate') {
+          if (Math.abs(rate - 1) <= 0.001 && Math.abs(a.rate - 1) > 0.001) drift -= 25
+          rate = a.rate
+        }
+        drift += (rate - 1) * TICK
+      }
+      expect({ start, jump, seeks }).toEqual({ start, jump, seeks: 0 })
+      expect(Math.abs(drift)).toBeLessThan(15)
+    }
+  })
 })
 
 describe('DriftController with a player that only shows whole video frames (issue #37, J1 on #40)', () => {
   const FRAME = 16.667
   const TICK = 333
-  /** A 60 fps player: readings lag the true position by up to one frame; leaving rate 1 costs 25 ms. */
-  function run(start: number, phase: number, seed: number) {
+  /** A player at 1000 / `frame` fps: readings lag the true position by up to one frame; leaving rate 1 costs 25 ms. */
+  function run(start: number, phase: number, seed: number, frame = FRAME, ticks = 60) {
     let x = (seed * 7919 + 104_729) % 2147483647
     const draw = () => (x = (x * 16807) % 2147483647) / 2147483647
     for (let i = 0; i < 5; i++) draw()
@@ -557,10 +583,16 @@ describe('DriftController with a player that only shows whole video frames (issu
     let drift = start
     let rate = 1
     let restarts = 0
+    let seeks = 0
     let settled = false
-    for (let k = 0; k < 60; k++) {
-      const shown = Math.floor((1000 + drift - phase) / FRAME) * FRAME + phase
+    for (let k = 0; k < ticks; k++) {
+      const shown = Math.floor((1000 + drift - phase) / frame) * frame + phase
       const a = d.step(shown + (draw() - 0.5) * 2, 1000, k * TICK)
+      if (a.kind === 'seek') {
+        seeks++
+        drift = 0
+        rate = 1
+      }
       if (a.kind === 'rate') {
         if (rate === 1 && a.rate !== 1) {
           if (settled) restarts++
@@ -571,7 +603,7 @@ describe('DriftController with a player that only shows whole video frames (issu
       drift += (rate - 1) * TICK
       if (k > 0 && !d.isCorrecting) settled = true
     }
-    return { restarts, drift }
+    return { restarts, seeks, drift }
   }
   it('settles once and does not hunt around the band edge', () => {
     const bad: unknown[] = []
@@ -581,6 +613,24 @@ describe('DriftController with a player that only shows whole video frames (issu
           const r = run(start, phase, seed)
           if (r.restarts > 0) bad.push({ start, phase: +phase.toFixed(1), seed, ...r })
         }
+    expect(bad).toEqual([])
+  })
+  it('never drives a 30 or 24 fps player away until a hard seek (review round 3 of #40)', () => {
+    const bad: unknown[] = []
+    for (const frame of [1000 / 30, 1000 / 24])
+      for (const start of [-40, -60, -90, 40, 60])
+        for (let phase = 0; phase < frame; phase += frame / 15)
+          for (let seed = 1; seed <= 5; seed++) {
+            const r = run(start, phase, seed, frame, 120)
+            if (r.seeks > 0)
+              bad.push({
+                fps: Math.round(1000 / frame),
+                start,
+                phase: +phase.toFixed(1),
+                seed,
+                ...r,
+              })
+          }
     expect(bad).toEqual([])
   })
 })

@@ -152,8 +152,13 @@ export class DriftController {
     // the median lags about a tick and overshot by 3 ms. The median must also be inside the band,
     // so one outlier reading cannot stop a correction that is still far off (review of #40).
     const near = Math.abs(raw) < this.cfg.settleNearMs && abs < this.cfg.settleNearMs
+    // A median already past zero by more than the band also ends it: the rate below keeps pushing
+    // the way the correction started, so a stall or a clock step that throws the drift across
+    // would otherwise be driven out to a hard seek (review round 3 of #40).
+    const past = Math.sign(drift) === -this.towards
     const crossed =
-      (raw === 0 || Math.sign(raw) !== this.towards || near) && abs < this.cfg.settleBelowMs
+      (raw === 0 || Math.sign(raw) !== this.towards || near) &&
+      (abs < this.cfg.settleBelowMs || past)
     // Wall time since the start, ticks the session skipped (buffering, ads) included.
     const stuck = now - this.correctingSince >= this.cfg.settleFallbackMs
     if (crossed || (stuck && abs < this.cfg.settleBelowMs)) return this.setRate(1, false)
