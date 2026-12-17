@@ -569,6 +569,32 @@ describe('DriftController settles near zero (issue #37)', () => {
       expect(Math.abs(drift)).toBeLessThan(15)
     }
   })
+  it('is not ended by one outlier on the tick after a start, when the window holds two samples (review round 4 of #40)', () => {
+    const TICK = 333
+    const cases: [start: number, outlier: number][] = [
+      [-60, 200],
+      [60, -200],
+    ]
+    for (const [start, outlier] of cases) {
+      const d = new DriftController('continuous')
+      let drift = start
+      let rate = 1
+      let starts = 0
+      for (let k = 0; k < 40; k++) {
+        const a = d.step(1000 + (k === 1 ? outlier : drift), 1000, 100_000 + k * TICK)
+        if (a.kind === 'rate') {
+          if (Math.abs(rate - 1) <= 0.001 && Math.abs(a.rate - 1) > 0.001) {
+            drift -= 25
+            starts++
+          }
+          rate = a.rate
+        }
+        drift += (rate - 1) * TICK
+      }
+      expect({ start, outlier, starts }).toEqual({ start, outlier, starts: 1 })
+      expect(Math.abs(drift)).toBeLessThan(5)
+    }
+  })
 })
 
 describe('DriftController with a player that only shows whole video frames (issue #37, J1 on #40)', () => {

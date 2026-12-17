@@ -155,7 +155,9 @@ export class DriftController {
     // A median already past zero by more than the band also ends it: the rate below keeps pushing
     // the way the correction started, so a stall or a clock step that throws the drift across
     // would otherwise be driven out to a hard seek (review round 3 of #40).
-    const past = Math.sign(drift) === -this.towards
+    // Needs a full window: right after a reset the median of two samples is the larger one, so one
+    // outlier would count as past (review round 4 of #40).
+    const past = this.window.length >= 3 && Math.sign(drift) === -this.towards
     const crossed =
       (raw === 0 || Math.sign(raw) !== this.towards || near) &&
       (abs < this.cfg.settleBelowMs || past)
