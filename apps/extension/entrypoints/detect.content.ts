@@ -45,6 +45,11 @@ export default defineContentScript({
       if (ev.persisted) ask()
     })
     ctx.onInvalidated(() => set(false))
-    ask()
+    // A page loaded ahead of time is not in the tab yet. The page it replaces reports after it.
+    if ('prerendering' in document && document.prerendering)
+      ctx.addEventListener(document, 'prerenderingchange' as 'visibilitychange', ask, {
+        once: true,
+      })
+    else ask()
   },
 })

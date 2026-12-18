@@ -74,6 +74,12 @@ describe('checkManifest', () => {
       (m) => Object.assign(detector(m), { match_origin_as_fallback: true }),
       /may not use match_origin_as_fallback/,
     ],
+    [
+      'Firefox updates from elsewhere',
+      (m) => Object.assign(m.browser_specific_settings!.gecko!, { update_url: 'https://x.test' }),
+      /gecko\.update_url is not allowed/,
+    ],
+    ['toolbar popup', (m) => (m.action = Object.assign({}, { default_popup: 'a.html' })), /popup/],
     ['developer tools page', (m) => Object.assign(m, { devtools_page: 'a.html' }), /devtools_page/],
     [
       'replaced new tab page',

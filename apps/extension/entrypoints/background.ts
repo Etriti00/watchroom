@@ -42,7 +42,7 @@ async function handleBridge(payload: unknown): Promise<BridgeFromExtension | nul
       return { type: 'ext.bound', roomId: binding.roomId }
     }
     case 'ext.unbind':
-      await browser.storage.session.remove(BINDING_KEY)
+      // Handled by the caller, which knows the tab.
       return null
   }
 }
@@ -69,13 +69,18 @@ export default defineBackground(() => {
       if (r.kind === 'bridge') {
         // Only the bridge script running on our own app origin may bind rooms.
         if (role !== 'app') return null
+        // A tab whose party ended may not end a newer party that another tab joined.
+        if (BridgeToExtension.safeParse(r.payload).data?.type === 'ext.unbind') {
+          if (tabId !== undefined && (await detector.leave(tabId)))
+            await browser.storage.session.remove(BINDING_KEY)
+          return null
+        }
         const reply = await handleBridge(r.payload)
         // The room works without the detector, so a failure there must not hide the reply.
         if (reply?.type === 'ext.bound' && tabId !== undefined)
           detector
             .join(tabId, reply.roomId)
             .catch((err: unknown) => console.error('[watchroom] detector start failed', err))
-        else if (reply === null && (await getBinding()) === null) await detector.leave()
         return reply
       }
       // The rest reaches the room as this member, so only the streaming sites' player may ask.

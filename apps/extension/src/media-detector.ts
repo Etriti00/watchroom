@@ -53,9 +53,12 @@ export class MediaDetector {
     })
   }
 
-  leave(): Promise<void> {
+  /** Whether this was the party tab. Another tab may have joined since. */
+  leave(tabId: number): Promise<boolean> {
     return this.#run(async () => {
-      if (await this.#stored()) await this.#stop()
+      if ((await this.#stored())?.tabId !== tabId) return false
+      await this.#stop()
+      return true
     })
   }
 

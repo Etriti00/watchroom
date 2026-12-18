@@ -12,7 +12,7 @@ import { Check, Copy, Loader2, Settings as SettingsIcon, WifiOff, X } from 'luci
 import { RoomClient } from '@watchroom/client'
 import type { RoomInfo } from '@watchroom/protocol'
 import { getRoom, inviteUrl, wsUrl } from '../lib/api'
-import { bindExtension, detectExtension } from '../lib/extension'
+import { bindExtension, detectExtension, unbindExtension } from '../lib/extension'
 import { m } from '../lib/messages'
 import { claims, prefs, tokens } from '../lib/storage'
 import { useToast } from '../lib/toast'
@@ -175,6 +175,9 @@ function LiveRoom({
     if (!extension || snap.phase !== 'live' || !token) return
     void bindExtension({ roomId, name, token, wsUrl: wsUrl(roomId) })
   }, [extension, snap.phase, client, roomId, name])
+  useEffect(() => {
+    if (extension && snap.phase === 'ended') unbindExtension()
+  }, [extension, snap.phase])
 
   // The web app only drives playback for link and YouTube sources.
   const kind = snap.playback.source?.kind

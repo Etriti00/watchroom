@@ -2,11 +2,18 @@ import type { MediaReport } from './media-message'
 
 type Candidate = MediaReport['candidates'][number]
 
-/** Fast enough to find a video well within 2 s. */
-const MIN_DELAY_MS = 400
-/** Large pages take longer to scan, so they rest longer: at most about 5 % of the time is spent. */
-const REST_PER_SCAN = 20
-const MAX_DELAY_MS = 1500
+/** How soon a change is looked at. */
+const SCAN_DELAY_MS = 400
+/**
+ * Looking for shadow roots asks the browser about nearly every element, 0.3 s on a page with
+ * 50,000 of them. So that search runs in short slices, at most about 5 % of the time.
+ */
+const SLICE_MS = 4
+const SLICE_GAP_MS = 80
+/** Attaching a shadow root changes nothing an observer sees, so likely hosts are asked again. */
+const RECHECK_MS = 1000
+const FULL_SEARCH_EVERY = 15
+const MAX_RECHECKED = 200
 const MAX_CANDIDATES = 20
 const MEDIA_EVENTS = [
   'loadedmetadata',
@@ -48,16 +55,25 @@ export class MediaScanner {
   private readonly ids = new WeakMap<HTMLMediaElement, string>()
   private readonly encrypted = new WeakSet<HTMLMediaElement>()
   private nextId = 0
-  private timer: ReturnType<typeof setTimeout> | null = null
-  private delay = MIN_DELAY_MS
+  private media = new Set<HTMLMediaElement>()
   private last = ''
-  private readonly observer = new MutationObserver(() => this.schedule())
+  private scanTimer: ReturnType<typeof setTimeout> | undefined
+  private searchTimer: ReturnType<typeof setTimeout> | undefined
+  private recheckTimer: ReturnType<typeof setInterval> | undefined
+  /** The page changed since the current search for shadow roots began. */
+  private changed = false
+  /** Custom elements without a shadow root so far. */
+  private hosts: Element[] = []
+
+  private readonly observer = new MutationObserver(() => {
+    this.schedule()
+    this.search()
+  })
   // A player can grow through CSS or scroll into view without any change to the page itself.
   private readonly sizes = new ResizeObserver(() => this.schedule())
   private readonly views = new IntersectionObserver(() => this.schedule(), {
     threshold: [0, 0.25, 0.5, 0.75, 1],
   })
-  private media = new Set<HTMLMediaElement>()
   private readonly onMedia = (ev: Event) => {
     if (ev.type === 'encrypted' && ev.target instanceof HTMLMediaElement)
       this.encrypted.add(ev.target)
@@ -70,15 +86,26 @@ export class MediaScanner {
     this.watch(document)
     addEventListener('resize', this.onMedia)
     this.scan()
+    this.runSearch()
+    let ticks = 0
+    this.recheckTimer = setInterval(() => {
+      if (document.hidden) return
+      if (++ticks % FULL_SEARCH_EVERY === 0 || this.hosts.some((el) => shadowRootOf(el)))
+        this.search()
+    }, RECHECK_MS)
   }
 
   stop(): void {
+    clearTimeout(this.scanTimer)
+    clearTimeout(this.searchTimer)
+    clearInterval(this.recheckTimer)
+    this.scanTimer = this.searchTimer = undefined
+    this.changed = false
+    this.hosts = []
     this.observer.disconnect()
     this.sizes.disconnect()
     this.views.disconnect()
     this.media.clear()
-    if (this.timer) clearTimeout(this.timer)
-    this.timer = null
     removeEventListener('resize', this.onMedia)
     for (const root of this.roots) this.unwatch(root)
     this.last = ''
@@ -97,14 +124,69 @@ export class MediaScanner {
     this.roots.delete(root)
   }
 
-  /** Stops watching what left the page. An observer can only let go of everything at once. */
-  private forgetRemoved(seen: Set<Document | ShadowRoot>, media: Set<HTMLMediaElement>): void {
-    const gone = [...this.roots].filter((root) => !seen.has(root))
-    if (gone.length > 0) {
-      gone.forEach((root) => this.unwatch(root))
-      this.observer.disconnect()
-      for (const root of this.roots) this.observer.observe(root, { childList: true, subtree: true })
+  /** Runs at most once per delay. Not a debounce: a page that never rests is still scanned. */
+  private schedule(): void {
+    this.scanTimer ??= setTimeout(() => {
+      this.scanTimer = undefined
+      this.scan()
+    }, SCAN_DELAY_MS)
+  }
+
+  /** Searches for shadow roots soon, or once more after a search that is under way. */
+  private search(): void {
+    this.changed = true
+    this.searchTimer ??= setTimeout(() => this.runSearch(), SCAN_DELAY_MS)
+  }
+
+  private runSearch(): void {
+    this.changed = false
+    const seen = new Set<Document | ShadowRoot>()
+    const hosts: Element[] = []
+    const steps = this.walk(document, seen, hosts)
+    const slice = () => {
+      const end = performance.now() + SLICE_MS
+      while (performance.now() < end)
+        if (steps.next().done) {
+          this.searchTimer = undefined
+          this.hosts = hosts
+          this.forgetRoots(seen)
+          if (this.changed) this.search()
+          return
+        }
+      this.searchTimer = setTimeout(slice, SLICE_GAP_MS)
     }
+    slice()
+  }
+
+  /** Visits every element of a root and of the shadow roots inside it, one per step. */
+  private *walk(
+    root: Document | ShadowRoot,
+    seen: Set<Document | ShadowRoot>,
+    hosts: Element[],
+  ): Generator<void> {
+    seen.add(root)
+    if (!this.roots.has(root)) {
+      this.watch(root)
+      this.schedule()
+    }
+    for (const el of root.querySelectorAll('*')) {
+      const shadow = shadowRootOf(el)
+      if (shadow) yield* this.walk(shadow, seen, hosts)
+      else if (el.localName.includes('-') && hosts.length < MAX_RECHECKED) hosts.push(el)
+      yield
+    }
+  }
+
+  /** Lets go of shadow roots that left the page. An observer can only drop everything at once. */
+  private forgetRoots(seen: Set<Document | ShadowRoot>): void {
+    const gone = [...this.roots].filter((root) => !seen.has(root))
+    if (gone.length === 0) return
+    gone.forEach((root) => this.unwatch(root))
+    this.observer.disconnect()
+    for (const root of this.roots) this.observer.observe(root, { childList: true, subtree: true })
+  }
+
+  private watchMedia(media: Set<HTMLMediaElement>): void {
     for (const el of this.media)
       if (!media.has(el)) {
         this.sizes.unobserve(el)
@@ -118,34 +200,11 @@ export class MediaScanner {
     this.media = media
   }
 
-  /** Runs at most once per delay. Not a debounce: a page that never rests is still scanned. */
-  private schedule(): void {
-    this.timer ??= setTimeout(() => {
-      this.timer = null
-      this.scan()
-    }, this.delay)
-  }
-
-  private collect(
-    root: Document | ShadowRoot,
-    found: HTMLMediaElement[],
-    seen: Set<Document | ShadowRoot>,
-  ): void {
-    this.watch(root)
-    seen.add(root)
-    for (const el of root.querySelectorAll('*')) {
-      if (el instanceof HTMLMediaElement) found.push(el)
-      const shadow = shadowRootOf(el)
-      if (shadow) this.collect(shadow, found, seen)
-    }
-  }
-
   private scan(): void {
-    const started = performance.now()
-    const found: HTMLMediaElement[] = []
-    const seen = new Set<Document | ShadowRoot>()
-    this.collect(document, found, seen)
-    this.forgetRemoved(seen, new Set(found))
+    const found = [...this.roots]
+      .flatMap((root) => [...root.querySelectorAll<HTMLMediaElement>('video, audio')])
+      .filter((el) => el.isConnected)
+    this.watchMedia(new Set(found))
     // With many previews on a page, the ones that can be the main video must make the cut.
     const candidates = found
       .map((el) => this.measure(el))
@@ -162,10 +221,6 @@ export class MediaScanner {
         known.length > 0 &&
         known.every((el) => el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA),
     }
-    this.delay = Math.min(
-      MAX_DELAY_MS,
-      Math.max(MIN_DELAY_MS, (performance.now() - started) * REST_PER_SCAN),
-    )
     const key = JSON.stringify(report)
     if (key === this.last) return
     this.last = key

@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test'
 import { launchWithExtension } from '../fixtures/extension'
-import { MEDIA_URL, startParty } from '../fixtures/room'
+import { MEDIA_URL, joinParty, startParty } from '../fixtures/room'
 import { stopWorker } from '../fixtures/service-worker'
 
 // The detector (ADR 0020) marks a tab's toolbar button when the page has a main video.
@@ -18,6 +18,12 @@ const PAGES: Record<string, string> = {
   </script>`,
   // The player comes last in the page, after more previews than one report holds.
   '/previews': `${'<video width="300" height="170" muted></video>'.repeat(25)}<div style="position:fixed;top:0">${VIDEO}</div>`,
+  // The player builds itself on demand, which changes nothing the page's own tree shows.
+  '/late': `<movie-player></movie-player><script>
+    window.build = () => {
+      document.querySelector('movie-player').attachShadow({ mode: 'closed' }).innerHTML = ${JSON.stringify(VIDEO)}
+    }
+  </script>`,
   '/embedded': '<iframe src="https://player.example.test/" width="800" height="450"></iframe>',
 }
 /** The player sits in a closed shadow root. */
@@ -214,5 +220,42 @@ test('a script on an ordinary site cannot get the party token or its socket', as
   const youtube = await ctx.newPage()
   await youtube.goto('https://www.youtube.com/watch?v=dQw4w9WgXcQ')
   expect(await inContentScript(youtube, ask)).toMatchObject({ name: 'Alex' })
+  await ctx.close()
+})
+
+test('a player that appears in a shadow root on a quiet page is found within 2 seconds', async () => {
+  const { ctx, worker } = await launch()
+  await startParty(await ctx.newPage(), 'Alex')
+  const late = await ctx.newPage()
+  await late.goto(`${SITE}/late`)
+  // By the time a later tab is marked, the first scan of this one is over.
+  await (await ctx.newPage()).goto(`${SITE}/plain`)
+  await expect.poll(() => badge(worker, '/plain')).toBe('1')
+  expect(await badge(worker, '/late')).toBe('')
+  await late.bringToFront()
+  await late.evaluate(() => (window as unknown as { build: () => void }).build())
+  await expect.poll(() => badge(worker, '/late'), { timeout: 2000, intervals: [100] }).toBe('1')
+  await ctx.close()
+})
+
+test('being removed from the party stops the detector and forgets the party', async ({
+  browser,
+}) => {
+  const { ctx, worker } = await launch()
+  await (await ctx.newPage()).goto(`${SITE}/plain`)
+  const host = await (await browser.newContext()).newPage()
+  const url = await startParty(host, 'Alex')
+  await joinParty(await ctx.newPage(), url, 'Sam')
+  await expect.poll(() => badge(worker, '/plain')).toBe('1')
+  await host.getByRole('tab', { name: /People/ }).click()
+  await host.getByRole('button', { name: 'Remove: Sam' }).click()
+  await host.getByRole('button', { name: 'Remove Sam' }).click()
+  await expect.poll(() => badge(worker, '/plain')).toBe('')
+  const stored = await worker.evaluate(async () => {
+    const { storage } = (globalThis as unknown as { chrome: ExtensionApi }).chrome
+    return storage.session.get(null)
+  })
+  expect(stored).toEqual({})
+  await host.context().close()
   await ctx.close()
 })

@@ -182,6 +182,19 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   const allowedMatches = new Set([...ctx.siteMatches, ...appMatches])
   const siteMatches = new Set(ctx.siteMatches)
 
+  const nested: [string, object | undefined, string[]][] = [
+    ['action', m.action, ['default_title', 'default_icon']],
+    ['browser_specific_settings', m.browser_specific_settings, ['gecko']],
+    [
+      'gecko',
+      m.browser_specific_settings?.gecko,
+      ['id', 'strict_min_version', 'data_collection_permissions'],
+    ],
+  ]
+  for (const [name, value, allowed] of nested)
+    for (const key of Object.keys(value ?? {}))
+      if (!allowed.includes(key)) errors.push(`${name}.${key} is not allowed`)
+
   for (const [i, r] of (m.web_accessible_resources ?? []).entries()) {
     const matches = r.matches ?? []
     if (!matches.length || matches.some((x) => !siteMatches.has(x)))
