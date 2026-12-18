@@ -31,3 +31,4 @@ Hosts want to share video from sites the extension does not know, without pastin
 - Some harmless links, such as those with a query string, an id in the path, or a name with accents or brackets, are not offered for direct playback.
 - The link check reads only the text of the link. It cannot recognize a token that looks like a word, such as one made only of letters or split into short pieces, or see that a public name resolves to a private address. The host's confirmation is the last step, and the server and the guest's player must repeat the check.
 - Users see a broad permission warning, and store review will be stricter.
+- A player added to a page that is otherwise quiet is found within about 2 seconds if it sits in a custom element. In a built in element such as a `div`, or beyond the first 200 custom elements, it can take 15 seconds or more.

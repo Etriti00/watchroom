@@ -63,7 +63,7 @@ export class MediaScanner {
   /** The page changed since the current search for shadow roots began. */
   private changed = false
   /** Custom elements without a shadow root so far. */
-  private hosts: Element[] = []
+  private readonly hosts = new Set<Element>()
 
   private readonly observer = new MutationObserver(() => {
     this.schedule()
@@ -90,8 +90,8 @@ export class MediaScanner {
     let ticks = 0
     this.recheckTimer = setInterval(() => {
       if (document.hidden) return
-      if (++ticks % FULL_SEARCH_EVERY === 0 || this.hosts.some((el) => shadowRootOf(el)))
-        this.search()
+      if (++ticks % FULL_SEARCH_EVERY === 0) this.search()
+      this.recheckHosts()
     }, RECHECK_MS)
   }
 
@@ -101,7 +101,7 @@ export class MediaScanner {
     clearInterval(this.recheckTimer)
     this.scanTimer = this.searchTimer = undefined
     this.changed = false
-    this.hosts = []
+    this.hosts.clear()
     this.observer.disconnect()
     this.sizes.disconnect()
     this.views.disconnect()
@@ -117,6 +117,7 @@ export class MediaScanner {
     this.observer.observe(root, { childList: true, subtree: true })
     // Media events do not bubble or leave a shadow root, so capture them in each one.
     for (const type of MEDIA_EVENTS) root.addEventListener(type, this.onMedia, true)
+    this.schedule()
   }
 
   private unwatch(root: Document | ShadowRoot): void {
@@ -140,16 +141,13 @@ export class MediaScanner {
 
   private runSearch(): void {
     this.changed = false
-    const seen = new Set<Document | ShadowRoot>()
-    const hosts: Element[] = []
-    const steps = this.walk(document, seen, hosts)
+    const steps = this.walk(document)
     const slice = () => {
       const end = performance.now() + SLICE_MS
       while (performance.now() < end)
         if (steps.next().done) {
           this.searchTimer = undefined
-          this.hosts = hosts
-          this.forgetRoots(seen)
+          this.forgetRoots()
           if (this.changed) this.search()
           return
         }
@@ -159,27 +157,32 @@ export class MediaScanner {
   }
 
   /** Visits every element of a root and of the shadow roots inside it, one per step. */
-  private *walk(
-    root: Document | ShadowRoot,
-    seen: Set<Document | ShadowRoot>,
-    hosts: Element[],
-  ): Generator<void> {
-    seen.add(root)
-    if (!this.roots.has(root)) {
-      this.watch(root)
-      this.schedule()
-    }
+  private *walk(root: Document | ShadowRoot): Generator<void> {
+    this.watch(root)
     for (const el of root.querySelectorAll('*')) {
       const shadow = shadowRootOf(el)
-      if (shadow) yield* this.walk(shadow, seen, hosts)
-      else if (el.localName.includes('-') && hosts.length < MAX_RECHECKED) hosts.push(el)
+      if (shadow) yield* this.walk(shadow)
+      else if (el.localName.includes('-') && this.hosts.size < MAX_RECHECKED) this.hosts.add(el)
       yield
     }
   }
 
+  /** Looks straight into a late shadow root: a full search of a large page takes seconds. */
+  private recheckHosts(): void {
+    for (const el of this.hosts) {
+      const shadow = shadowRootOf(el)
+      if (shadow) {
+        this.watch(shadow)
+        // It can hold shadow roots of its own.
+        this.search()
+      }
+      if (shadow || !el.isConnected) this.hosts.delete(el)
+    }
+  }
+
   /** Lets go of shadow roots that left the page. An observer can only drop everything at once. */
-  private forgetRoots(seen: Set<Document | ShadowRoot>): void {
-    const gone = [...this.roots].filter((root) => !seen.has(root))
+  private forgetRoots(): void {
+    const gone = [...this.roots].filter((r) => r instanceof ShadowRoot && !r.host.isConnected)
     if (gone.length === 0) return
     gone.forEach((root) => this.unwatch(root))
     this.observer.disconnect()

@@ -175,9 +175,13 @@ function LiveRoom({
     if (!extension || snap.phase !== 'live' || !token) return
     void bindExtension({ roomId, name, token, wsUrl: wsUrl(roomId) })
   }, [extension, snap.phase, client, roomId, name])
+  // Not for every end: after too many connections, say, the member's streaming tab keeps working.
+  const lostParty =
+    snap.phase === 'ended' &&
+    ['kicked', 'not_found', 'invalid_token'].includes(snap.endReason ?? '')
   useEffect(() => {
-    if (extension && snap.phase === 'ended') unbindExtension()
-  }, [extension, snap.phase])
+    if (extension && lostParty) unbindExtension()
+  }, [extension, lostParty])
 
   // The web app only drives playback for link and YouTube sources.
   const kind = snap.playback.source?.kind

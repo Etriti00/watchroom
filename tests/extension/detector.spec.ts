@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page, type Worker } from '@playwright/test'
+import { BRIDGE_SOURCE_APP, BRIDGE_SOURCE_EXT } from '@watchroom/protocol'
 import { launchWithExtension } from '../fixtures/extension'
 import { MEDIA_URL, joinParty, startParty } from '../fixtures/room'
 import { stopWorker } from '../fixtures/service-worker'
@@ -18,8 +19,8 @@ const PAGES: Record<string, string> = {
   </script>`,
   // The player comes last in the page, after more previews than one report holds.
   '/previews': `${'<video width="300" height="170" muted></video>'.repeat(25)}<div style="position:fixed;top:0">${VIDEO}</div>`,
-  // The player builds itself on demand, which changes nothing the page's own tree shows.
-  '/late': `<movie-player></movie-player><script>
+  // A large page whose player builds itself on demand, which changes nothing the page's own tree shows.
+  '/late': `<movie-player></movie-player>${'<div><span></span></div>'.repeat(15_000)}<script>
     window.build = () => {
       document.querySelector('movie-player').attachShadow({ mode: 'closed' }).innerHTML = ${JSON.stringify(VIDEO)}
     }
@@ -257,5 +258,34 @@ test('being removed from the party stops the detector and forgets the party', as
   })
   expect(stored).toEqual({})
   await host.context().close()
+  await ctx.close()
+})
+
+test('a party tab refused for too many connections leaves the streaming tab its party', async () => {
+  const { ctx, worker } = await launch()
+  const app = await ctx.newPage()
+  await startParty(app, 'Alex')
+  const binding = () =>
+    worker.evaluate(async () => {
+      const { storage } = (globalThis as unknown as { chrome: ExtensionApi }).chrome
+      return ((await storage.session.get(null)) as { binding?: object }).binding ?? null
+    })
+  await expect.poll(binding).not.toBeNull()
+  await app.routeWebSocket(/\/ws$/, (ws) => ws.close({ code: 4409 }))
+  await app.reload()
+  await expect(app.getByText('This party is open in too many tabs.')).toBeVisible()
+  // The page has heard from the extension twice, so anything it sent before was handled.
+  for (let i = 0; i < 2; i++)
+    await app.evaluate(
+      ([from, to]) =>
+        new Promise<void>((done) => {
+          addEventListener('message', (ev) => {
+            if ((ev.data as { source?: string }).source === to) done()
+          })
+          postMessage({ source: from, payload: { type: 'ext.ping' } }, location.origin)
+        }),
+      [BRIDGE_SOURCE_APP, BRIDGE_SOURCE_EXT] as const,
+    )
+  expect(await binding()).not.toBeNull()
   await ctx.close()
 })
