@@ -232,7 +232,11 @@ export function useCall(client: RoomClient, enabled: boolean) {
             contentHint: 'motion',
             selfBrowserSurface: 'exclude',
           },
-          { videoEncoding: { maxBitrate: 4_000_000, maxFramerate: 30 } },
+          {
+            videoCodec: 'vp9',
+            // Screen shares ignore videoEncoding.
+            screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30 },
+          },
         )
         refresh()
         return true

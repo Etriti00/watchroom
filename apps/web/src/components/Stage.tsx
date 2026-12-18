@@ -216,6 +216,7 @@ function YouTubePlayer(p: StageProps & { source: Extract<MediaSource, { kind: 'y
 function TabView(p: StageProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
+  const [idle, setIdle] = useState(false)
   useEffect(() => {
     p.client.status('ready', 'in_sync', 0, Math.round(p.client.clock.rtt))
   }, [p.client])
@@ -240,6 +241,27 @@ function TabView(p: StageProps) {
     if (audioRef.current) audioRef.current.volume = p.volume
   }, [p.volume, p.screen])
 
+  // Cinema mode: hide the cursor after 3 s without movement. The screen object is a new one after
+  // every chat message or speaker change, so it must not restart the timer.
+  const watching = !p.sharing && p.screen !== null
+  useEffect(() => {
+    if (!watching) return
+    let timer: ReturnType<typeof setTimeout>
+    const reset = () => {
+      setIdle(false)
+      clearTimeout(timer)
+      timer = setTimeout(() => setIdle(true), 3000)
+    }
+    reset()
+    window.addEventListener('pointermove', reset)
+    window.addEventListener('pointerdown', reset)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pointermove', reset)
+      window.removeEventListener('pointerdown', reset)
+    }
+  }, [watching])
+
   if (p.sharing) {
     return (
       <Card>
@@ -251,7 +273,7 @@ function TabView(p: StageProps) {
   }
   if (!p.screen) return <Card>{m.connecting}…</Card>
   return (
-    <>
+    <div className={`h-full w-full${idle ? ' cursor-none' : ''}`}>
       <video
         ref={ref}
         className="h-full w-full object-contain"
@@ -260,7 +282,7 @@ function TabView(p: StageProps) {
         data-testid="tab-video"
       />
       <audio ref={audioRef} autoPlay />
-    </>
+    </div>
   )
 }
 

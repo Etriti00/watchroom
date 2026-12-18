@@ -49,6 +49,17 @@ test('friends see and hear each other, and status reflects the microphone', asyn
 test('a host shares a browser tab and the guest watches it live', async ({ browser }) => {
   const host = await newPerson(browser, 'Alex')
   const guest = await newPerson(browser, 'Sam')
+  // Keeps the host's connections, to read what is really sent.
+  await host.page.addInitScript(() => {
+    const w = window as unknown as { pcs: RTCPeerConnection[] }
+    w.pcs = []
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(config?: RTCConfiguration) {
+        super(config)
+        w.pcs.push(this)
+      }
+    }
+  })
   // A moving test pattern in another tab of the host's browser.
   const fixture = await host.ctx.newPage()
   await fixture.setContent(`<title>Watchroom Tab Fixture</title><canvas id=c width=640 height=360></canvas>
@@ -66,6 +77,42 @@ test('a host shares a browser tab and the guest watches it live', async ({ brows
   await expect
     .poll(() => tv.evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 15_000 })
     .toBeGreaterThan(0)
+
+  const sent = () =>
+    host.page.evaluate(async () => {
+      const out: { codec: string; maxBitrate: number }[] = []
+      for (const pc of (window as unknown as { pcs: RTCPeerConnection[] }).pcs)
+        for (const s of pc.getSenders()) {
+          if (s.track?.kind !== 'video') continue
+          const stats = [...(await s.getStats()).values()] as {
+            id: string
+            type: string
+            codecId?: string
+            mimeType?: string
+          }[]
+          const codecId = stats.find((x) => x.type === 'outbound-rtp' && x.codecId)?.codecId
+          out.push({
+            codec: stats.find((x) => x.id === codecId)?.mimeType ?? '',
+            maxBitrate: Math.max(0, ...s.getParameters().encodings.map((e) => e.maxBitrate ?? 0)),
+          })
+        }
+      return out
+    })
+  await expect.poll(sent).toContainEqual({ codec: 'video/VP9', maxBitrate: 8_000_000 })
+
+  // The cursor hides while nobody moves it, and comes back on the first movement.
+  const cursor = () => tv.evaluate((v) => getComputedStyle(v).cursor)
+  await tv.hover()
+  await expect.poll(cursor).toBe('auto')
+  await expect.poll(cursor, { timeout: 6000 }).toBe('none')
+  // Other people's activity is not a movement.
+  const chat = host.page.getByPlaceholder('Say something nice')
+  await chat.fill('Great scene')
+  await chat.press('Enter')
+  await expect(guest.page.getByText('Great scene').first()).toBeVisible()
+  expect(await cursor()).toBe('none')
+  await guest.page.mouse.move(200, 200)
+  await expect.poll(cursor).toBe('auto')
   await host.ctx.close()
   await guest.ctx.close()
 })
