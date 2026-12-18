@@ -192,6 +192,8 @@ export const ErrorCode = z.enum([
   'unavailable',
   // An unexpected server failure while handling one message; the socket stays open (F4).
   'internal',
+  // No hello within the timeout; the server closes with 4408 next (issue #23).
+  'hello_timeout',
 ])
 
 export const ServerMessage = z.discriminatedUnion('t', [
