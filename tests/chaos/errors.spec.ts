@@ -95,11 +95,12 @@ test('the room screen shows a generic message when a chat message fails, not the
     await sam.page.getByLabel('Say something nice').fill('hello')
     await sam.page.getByRole('button', { name: 'Send' }).click()
     // The toast region, not the page: without LiveKit the tab share card mentions voice and video.
+    // Exactly this toast and no other, so the voice and video toast fails it whether it shows
+    // instead or as well.
     const toasts = sam.page
       .getByRole('status')
       .filter({ hasText: 'Something went wrong. Try again.' })
-    await expect(toasts).toBeVisible()
-    await expect(toasts).not.toContainText('Voice and video')
+    await expect(toasts).toHaveText('Something went wrong. Try again.')
     await expect(sam.page.getByTestId('connection')).toContainText('Live')
   } finally {
     await sam.ctx.close()

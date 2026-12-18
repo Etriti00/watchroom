@@ -284,6 +284,14 @@ export class Room extends DurableObject<Env> {
         // The hello failed after a member was assigned but before welcome: a socket that never
         // got its welcome must not stay online. Close with a retryable code so the client
         // reconnects cleanly.
+        //
+        // In memory changes made by the hello (the new member, membersCreated, a used creation
+        // claim) are not undone. Only the storage writes can fail here, and a storage failure
+        // resets the Durable Object, discarding memory anyway; only FAULT_INJECT reaches this
+        // with memory intact, so restoring a snapshot would be code that never runs in service.
+        //
+        // onDisconnect broadcasts a leave for a member whose join was never sent. Clients filter
+        // the member list by id, so a leave for an id they do not have changes nothing.
         const claimed = this.markGone(ws)
         this.closeWs(ws, 1011, 'try again')
         if (claimed) await this.onDisconnect(ws, 1011, claimed)
@@ -979,7 +987,7 @@ export class Room extends DurableObject<Env> {
     for (const s of sockets) {
       const a = this.att(s)
       if (a && a.memberId === null && now - a.openedAt >= HELLO_TIMEOUT_MS) {
-        this.send(s, { t: 'error', code: 'bad_message', msg: 'Hello timeout.', ref: 'hello' })
+        this.send(s, { t: 'error', code: 'hello_timeout', msg: 'Hello timeout.', ref: 'hello' })
         this.helloFail(s, a, CLOSE.helloTimeout, 'hello timeout', 'hello_timeout')
       }
     }
