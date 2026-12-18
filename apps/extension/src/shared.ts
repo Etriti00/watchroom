@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { RoomId, Token } from '@watchroom/protocol'
+import { MediaReport } from './media-message'
 
 export { APP_ORIGINS } from './origins'
 import { APP_ORIGINS } from './origins'
@@ -32,6 +33,11 @@ export const RuntimeRequest = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('bridge'), payload: z.unknown() }),
   z.object({ kind: z.literal('getBinding') }),
   z.object({ kind: z.literal('openTitle'), mediaId: z.string().max(200) }),
+  // Whether a party tab is open: a plain boolean, never the binding or its token.
+  z.object({ kind: z.literal('inParty') }),
+  MediaReport,
+  // The sender's document was closed or left.
+  z.object({ kind: z.literal('frameGone') }),
 ])
 export type RuntimeRequest = z.infer<typeof RuntimeRequest>
 

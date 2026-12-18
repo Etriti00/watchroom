@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import { defineConfig } from 'wxt'
 // Placeholder until the store listing fixes the id; the release policy check rejects it.
 import {
+  ALL_PAGES,
   DATA_COLLECTION_REQUIRED,
+  EXTENSION_PERMISSIONS,
   ICON_SIZES,
   PLACEHOLDER_GECKO_ID,
 } from '../../scripts/lib/extension-policy'
@@ -15,8 +17,8 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
   version: string
 }
 
-// The extension asks for storage only. Content scripts run on the listed streaming sites and
-// on the Watchroom app origin; no cookies, no webRequest, no access to all sites.
+// Access to all sites serves the video detector only (ADR 0020). It is off without an open party
+// tab. No cookies or webRequest permission.
 export default defineConfig({
   manifestVersion: 3,
   hooks: {
@@ -35,7 +37,8 @@ export default defineConfig({
     version: pkg.version,
     // ADR 0007: MAIN world content scripts and the APIs the adapters use need Chrome 116.
     minimum_chrome_version: '116',
-    permissions: ['storage'],
+    permissions: [...EXTENSION_PERMISSIONS],
+    host_permissions: [...ALL_PAGES],
     icons,
     action: { default_title: 'Watchroom', default_icon: icons },
     browser_specific_settings: {
