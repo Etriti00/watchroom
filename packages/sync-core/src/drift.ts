@@ -5,20 +5,7 @@ export type RateCapability = 'continuous' | 'discrete' | 'none'
 export interface DriftConfig {
   /** Most a correction waits for: no start threshold is above this. */
   ignoreBelowMs: number
-  /**
-   * Start threshold floor, and the fallback settle band. A correction normally runs until the
-   * drift crosses zero inside this band (issue #37), or after `settleFallbackMs` anywhere inside
-   * it, so a player that ignores playbackRate and sits within the band is not corrected forever.
-   * One stuck farther off is still corrected, as before.
-   */
   settleBelowMs: number
-  settleFallbackMs: number
-  /**
-   * Readings this close to zero also end a correction. A player shows whole frames (about 17 ms
-   * at 60 fps), so its reading can stay on one side until a frame past the real crossing and
-   * then land at the band edge, right under the next start threshold (J1 on #40).
-   */
-  settleNearMs: number
   hardSeekMs: number
   rateSpan: number
   rateGainMs: number
@@ -41,8 +28,6 @@ export interface DriftConfig {
 export const DEFAULT_DRIFT: DriftConfig = {
   ignoreBelowMs: 40,
   settleBelowMs: 15,
-  settleFallbackMs: 6000,
-  settleNearMs: 4,
   hardSeekMs: 1500,
   rateSpan: 0.05,
   rateGainMs: 1000,
@@ -78,13 +63,6 @@ export class DriftController {
   private lossEstimate = 0
   private lossLearned = false
   private rate = 1
-  /**
-   * Sign of the start adjustment: 1 while the correction slows the player down, -1 while it speeds
-   * it up. It can disagree with the drift's sign: a viewer ahead by less than the learned rate
-   * start loss is aimed back up (issue #2).
-   */
-  private towards = 0
-  private correctingSince = 0
   /** The drift, rate and time of a start from rate 1, until the next tick measures it. */
   private pendingStart: { drift: number; rate: number; at: number } | null = null
   smoothed = 0
@@ -143,30 +121,12 @@ export class DriftController {
       if (sinceSeek < this.cfg.seekCooldownMs) return { kind: 'none' }
       return this.seek(expectedMs, now)
     }
+    if (this.correcting && abs < this.cfg.settleBelowMs) return this.setRate(1, false)
     if (!this.correcting) {
       if (abs < this.startThreshold(drift)) return { kind: 'none' }
       return this.start(drift, now)
     }
-    // Stop once the drift has crossed zero, not at the edge of the 15 ms band, where a viewer
-    // coming from one side used to rest for good (issue #37). The raw sample says when it crossed:
-    // the median lags about a tick and overshot by 3 ms. The median must also be inside the band,
-    // so one outlier reading cannot stop a correction that is still far off (review of #40).
-    const near = Math.abs(raw) < this.cfg.settleNearMs && abs < this.cfg.settleNearMs
-    // A median already past zero by more than the band also ends it: the rate below keeps pushing
-    // the way the correction started, so a stall or a clock step that throws the drift across
-    // would otherwise be driven out to a hard seek (review round 3 of #40).
-    // Needs a full window: right after a reset the median of two samples is the larger one, so one
-    // outlier would count as past (review round 4 of #40).
-    const past = this.window.length >= 3 && Math.sign(drift) === -this.towards
-    const crossed =
-      (raw === 0 || Math.sign(raw) !== this.towards || near) &&
-      (abs < this.cfg.settleBelowMs || past)
-    // Wall time since the start, ticks the session skipped (buffering, ads) included.
-    const stuck = now - this.correctingSince >= this.cfg.settleFallbackMs
-    if (crossed || (stuck && abs < this.cfg.settleBelowMs)) return this.setRate(1, false)
-    // Proportional, but never so gentle that the drift creeps toward zero without reaching it.
-    const adj = this.adjustment(drift)
-    return this.setRate(1 - this.towards * Math.max(Math.abs(adj), this.cfg.minRateDeviation), true)
+    return this.setRate(1 - this.adjustment(drift), true)
   }
 
   /** Drift at which starting a correction cannot leave the player worse off than waiting. */
@@ -189,10 +149,8 @@ export class DriftController {
     let adj = this.adjustment(left)
     // Too small a change is treated as 1 by Chromium: no loss, and the correction would repeat.
     if (Math.abs(adj) < this.cfg.minRateDeviation)
-      adj = (Math.sign(left || drift) || 1) * this.cfg.minRateDeviation
+      adj = Math.sign(left || drift) * this.cfg.minRateDeviation
     const action = this.setRate(1 - adj, true)
-    this.towards = Math.sign(adj)
-    this.correctingSince = now
     // The median, not the last raw sample, is the baseline: it is what the start was based on,
     // and one noisy sample would bias the measurement.
     this.pendingStart = { drift, rate: this.rate, at: now }
