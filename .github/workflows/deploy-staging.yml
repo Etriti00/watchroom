@@ -14,7 +14,8 @@ on:
 
 permissions: {}
 
-# One deploy at a time, and never cancel one halfway: a later push deploys after it.
+# One deploy at a time, and never cancel one halfway. Pushes during a deploy are not queued one by
+# one: GitHub keeps only the latest pending run, which deploys next with everything merged so far.
 concurrency:
   group: deploy-staging
   cancel-in-progress: false
@@ -52,11 +53,12 @@ jobs:
       - name: Health
         env:
           STAGING_URL: ${{ vars.STAGING_URL }}
-        # A new version can take a few seconds to reach every location.
+        # A new version can take a few seconds to reach every location, and a brand new workers.dev
+        # route (the first deploy) can take a minute or two. Each request gives up after 10 s.
         run: |
-          for i in $(seq 1 12); do
-            live=$(curl -s -o /dev/null -w '%{http_code}' "$STAGING_URL/health/live" || true)
-            ready=$(curl -s -o /dev/null -w '%{http_code}' "$STAGING_URL/health/ready" || true)
+          for i in $(seq 1 36); do
+            live=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "$STAGING_URL/health/live" || true)
+            ready=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "$STAGING_URL/health/ready" || true)
             echo "live $live, ready $ready"
             [ "$live" = 200 ] && [ "$ready" = 200 ] && exit 0
             sleep 5
@@ -73,4 +75,4 @@ jobs:
       - name: How to roll back
         if: failure()
         run: |
-          echo '::error::Staging smoke test failed. To roll back: pnpm --filter @watchroom/room exec wrangler deployments list --env staging, then wrangler rollback <previous version id> --env staging (docs/ops/runbook.md, Rollback).'
+          echo '::error::Staging smoke test failed. To roll back: pnpm --filter @watchroom/room exec wrangler deployments list --env staging, then wrangler rollback <previous version id> --env staging (docs/ops/runbook.md, Rollback). A first deploy has nothing to roll back to: fix the cause and run the workflow again.'

@@ -6,7 +6,7 @@ What to do when something breaks. Every step names its command or console path, 
 
 1. Is the service up? `curl -s https://<app origin>/health/live` returns `{"status":"ok"}`. `curl -s -o /dev/null -w '%{http_code}' https://<app origin>/health/ready` returns `200`. A `503` from ready means a required secret or variable is missing (hardening spec section 14), a test only override is set, or the Durable Object cannot be reached. The Workers Logs line `ready.unavailable` names the setting when it is configuration.
 2. Did something just change? `pnpm --filter @watchroom/room exec wrangler deployments list --env=""` (production; `--env staging` for staging) shows the last 10 deployments with their times. A deploy shortly before the symptom is the first suspect. Roll it back (below), then investigate.
-3. Errors: Cloudflare dashboard, Workers & Pages, `watchroom`, Logs (Workers Logs). Filter on `level = "error"`. Lines carry `roomHash`, `requestId` and `connId`, never names, tokens or room ids.
+3. Errors: Cloudflare dashboard, Workers & Pages, `watchroom` (`watchroom-staging` for staging), Logs (Workers Logs). Filter on `level = "error"`. Lines carry `roomHash`, `requestId` and `connId`, never names, tokens or room ids.
 
 ## Probe failed (issue labelled `probe`)
 

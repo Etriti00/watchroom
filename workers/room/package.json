@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",
-    "build": "wrangler deploy --dry-run --outdir dist",
+    "build": "wrangler deploy --env=\"\" --dry-run --outdir dist",
     "typecheck": "tsc -p .",
     "cf-typegen": "wrangler types"
   },

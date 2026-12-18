@@ -84,7 +84,7 @@ Do the steps in order. Each secret comes from `openssl` and is used for nothing 
    gh variable set STAGING_URL --body https://watchroom-staging.<subdomain>.workers.dev
    ```
    Set `STAGING_URL` last: it switches the workflow on. Verify: `gh secret list` shows `CLOUDFLARE_API_TOKEN` and `STAGING_PROBE_CODE`, and `gh variable list` shows the three variables.
-7. **First deploy.** Actions, Deploy staging, Run workflow (or merge any PR). Verify: the run passes its Health and Probe end to end steps, and `curl -s $STAGING_URL/health/ready` prints a ready status.
+7. **First deploy.** Actions, Deploy staging, Run workflow (or merge any PR). Verify: the run passes its Health and Probe end to end steps, and `curl -s "$(gh variable get STAGING_URL)/health/ready"` prints a ready status.
 8. **Check the logs and a call:** Cloudflare step 5 above, on `watchroom-staging`. Then open `STAGING_URL`, create a party with the staging `CREATE_CODE`, join from a second browser, and start voice. The LiveKit dashboard shows the session.
 
 Staging rollback is the runbook's Rollback with `--env staging`. To pause staging deploys, delete the `STAGING_URL` variable.
