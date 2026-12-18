@@ -979,7 +979,7 @@ export class Room extends DurableObject<Env> {
     for (const s of sockets) {
       const a = this.att(s)
       if (a && a.memberId === null && now - a.openedAt >= HELLO_TIMEOUT_MS) {
-        this.send(s, { t: 'error', code: 'bad_message', msg: 'Hello timeout.', ref: 'hello' })
+        this.send(s, { t: 'error', code: 'hello_timeout', msg: 'Hello timeout.', ref: 'hello' })
         this.helloFail(s, a, CLOSE.helloTimeout, 'hello timeout', 'hello_timeout')
       }
     }
