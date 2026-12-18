@@ -123,7 +123,7 @@ test('the host is told when guests get no sound or a black picture', async ({ br
   const host = await newPerson(browser, 'Alex')
   // The test browser always picks this very page, so the picker returns a picture we control.
   await host.page.addInitScript(() => {
-    const test = { color: '#000', sound: false }
+    const test = { color: '#000', sound: false, end: () => {} }
     Object.assign(window, { test })
     navigator.mediaDevices.getDisplayMedia = () => {
       const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
@@ -133,6 +133,12 @@ test('the host is told when guests get no sound or a black picture', async ({ br
         g.fillRect(0, 0, 1280, 720)
       }, 33)
       const stream = canvas.captureStream(30)
+      test.end = () => {
+        for (const t of stream.getTracks()) {
+          t.stop()
+          t.dispatchEvent(new Event('ended'))
+        }
+      }
       if (test.sound)
         new AudioContext()
           .createMediaStreamDestination()
@@ -189,6 +195,16 @@ test('the host is told when guests get no sound or a black picture', async ({ br
   await share.click()
   await expect(host.page.getByRole('heading', { name: 'You are sharing a tab' })).toBeVisible()
   await expect(silent).toBeHidden()
+
+  // A share that ends by itself leaves the focus in the chat, where letters are not shortcuts.
+  const chat = host.page.getByLabel('Say something nice')
+  await chat.focus()
+  await host.page.evaluate(() => {
+    const { test } = window as unknown as { test: { end: () => void } }
+    test.end()
+  })
+  await expect(pick).toBeVisible()
+  await expect(chat).toBeFocused()
 
   // With the extension, a black share can be swapped for it.
   await host.page.goto(`${url}?ext`)

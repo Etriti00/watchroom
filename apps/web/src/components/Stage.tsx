@@ -403,9 +403,11 @@ function SitePanel({
 function SourcePicker(p: StageProps & { stopped: boolean }) {
   const toast = useToast()
   const title = useRef<HTMLHeadingElement>(null)
-  // The button that stopped the share is gone, so keyboard users continue here.
+  // The button that stopped the share is gone, so keyboard users continue here. A share can also end
+  // by itself while the host types in the chat; taking the focus would turn letters into shortcuts.
   useEffect(() => {
-    if (p.stopped) title.current?.focus()
+    const focused = document.activeElement
+    if (p.stopped && (!focused || focused === document.body)) title.current?.focus()
   }, [p.stopped])
   const [url, setUrl] = useState('')
   const [err, setErr] = useState<string | null>(null)
