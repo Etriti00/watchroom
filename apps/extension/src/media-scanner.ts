@@ -2,8 +2,11 @@ import type { MediaReport } from './media-message'
 
 type Candidate = MediaReport['candidates'][number]
 
-/** Fast enough to find a video well within 2 s, slow enough not to load busy pages. */
-const SCAN_DELAY_MS = 400
+/** Fast enough to find a video well within 2 s. */
+const MIN_DELAY_MS = 400
+/** Large pages take longer to scan, so they rest longer: at most about 5 % of the time is spent. */
+const REST_PER_SCAN = 20
+const MAX_DELAY_MS = 1500
 const MAX_CANDIDATES = 20
 const MEDIA_EVENTS = [
   'loadedmetadata',
@@ -16,9 +19,16 @@ const MEDIA_EVENTS = [
   'encrypted',
 ] as const
 
-/** A custom element's shadow root, closed ones included, through the extension only API. */
+/** The built in elements that can have a shadow root (DOM standard, attachShadow). */
+const SHADOW_HOSTS = new Set(
+  'article aside blockquote body div footer h1 h2 h3 h4 h5 h6 header main nav p section span'.split(
+    ' ',
+  ),
+)
+
+/** An element's shadow root, closed ones included, through the extension only API. */
 function shadowRootOf(el: Element): ShadowRoot | null {
-  return el instanceof HTMLElement && el.localName.includes('-')
+  return el instanceof HTMLElement && (SHADOW_HOSTS.has(el.localName) || el.localName.includes('-'))
     ? browser.dom.openOrClosedShadowRoot(el)
     : null
 }
@@ -39,8 +49,15 @@ export class MediaScanner {
   private readonly encrypted = new WeakSet<HTMLMediaElement>()
   private nextId = 0
   private timer: ReturnType<typeof setTimeout> | null = null
+  private delay = MIN_DELAY_MS
   private last = ''
   private readonly observer = new MutationObserver(() => this.schedule())
+  // A player can grow through CSS or scroll into view without any change to the page itself.
+  private readonly sizes = new ResizeObserver(() => this.schedule())
+  private readonly views = new IntersectionObserver(() => this.schedule(), {
+    threshold: [0, 0.25, 0.5, 0.75, 1],
+  })
+  private media = new Set<HTMLMediaElement>()
   private readonly onMedia = (ev: Event) => {
     if (ev.type === 'encrypted' && ev.target instanceof HTMLMediaElement)
       this.encrypted.add(ev.target)
@@ -57,12 +74,13 @@ export class MediaScanner {
 
   stop(): void {
     this.observer.disconnect()
+    this.sizes.disconnect()
+    this.views.disconnect()
+    this.media.clear()
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     removeEventListener('resize', this.onMedia)
-    for (const root of this.roots)
-      for (const type of MEDIA_EVENTS) root.removeEventListener(type, this.onMedia, true)
-    this.roots.clear()
+    for (const root of this.roots) this.unwatch(root)
     this.last = ''
   }
 
@@ -74,38 +92,80 @@ export class MediaScanner {
     for (const type of MEDIA_EVENTS) root.addEventListener(type, this.onMedia, true)
   }
 
+  private unwatch(root: Document | ShadowRoot): void {
+    for (const type of MEDIA_EVENTS) root.removeEventListener(type, this.onMedia, true)
+    this.roots.delete(root)
+  }
+
+  /** Stops watching what left the page. An observer can only let go of everything at once. */
+  private forgetRemoved(seen: Set<Document | ShadowRoot>, media: Set<HTMLMediaElement>): void {
+    const gone = [...this.roots].filter((root) => !seen.has(root))
+    if (gone.length > 0) {
+      gone.forEach((root) => this.unwatch(root))
+      this.observer.disconnect()
+      for (const root of this.roots) this.observer.observe(root, { childList: true, subtree: true })
+    }
+    for (const el of this.media)
+      if (!media.has(el)) {
+        this.sizes.unobserve(el)
+        this.views.unobserve(el)
+      }
+    for (const el of media)
+      if (!this.media.has(el)) {
+        this.sizes.observe(el)
+        this.views.observe(el)
+      }
+    this.media = media
+  }
+
   /** Runs at most once per delay. Not a debounce: a page that never rests is still scanned. */
   private schedule(): void {
     this.timer ??= setTimeout(() => {
       this.timer = null
       this.scan()
-    }, SCAN_DELAY_MS)
+    }, this.delay)
   }
 
-  private collect(root: Document | ShadowRoot, found: HTMLMediaElement[]): void {
+  private collect(
+    root: Document | ShadowRoot,
+    found: HTMLMediaElement[],
+    seen: Set<Document | ShadowRoot>,
+  ): void {
     this.watch(root)
+    seen.add(root)
     for (const el of root.querySelectorAll('*')) {
       if (el instanceof HTMLMediaElement) found.push(el)
       const shadow = shadowRootOf(el)
-      if (shadow) this.collect(shadow, found)
+      if (shadow) this.collect(shadow, found, seen)
     }
   }
 
   private scan(): void {
+    const started = performance.now()
     const found: HTMLMediaElement[] = []
-    this.collect(document, found)
-    const media = found.slice(0, MAX_CANDIDATES)
+    const seen = new Set<Document | ShadowRoot>()
+    this.collect(document, found, seen)
+    this.forgetRemoved(seen, new Set(found))
+    // With many previews on a page, the ones that can be the main video must make the cut.
+    const candidates = found
+      .map((el) => this.measure(el))
+      .sort((a, b) => Number(a.muted) - Number(b.muted) || b.visibleArea - a.visibleArea)
+      .slice(0, MAX_CANDIDATES)
     // Without metadata an element has no duration, so it can never be the main video.
     const known = found.filter((el) => el.readyState >= HTMLMediaElement.HAVE_METADATA)
     const report: MediaReport = {
       kind: 'mediaReport',
-      candidates: media.map((el) => this.measure(el)),
+      candidates,
       encrypted: found.some((el) => el.mediaKeys !== null || this.encrypted.has(el)),
       // Once a frame of the video is decoded, the page has set up its keys if it needs any.
       settled:
         known.length > 0 &&
         known.every((el) => el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA),
     }
+    this.delay = Math.min(
+      MAX_DELAY_MS,
+      Math.max(MIN_DELAY_MS, (performance.now() - started) * REST_PER_SCAN),
+    )
     const key = JSON.stringify(report)
     if (key === this.last) return
     this.last = key

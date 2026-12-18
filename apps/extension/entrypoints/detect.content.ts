@@ -13,7 +13,8 @@ export default defineContentScript({
   main(ctx) {
     if (APP_ORIGINS.includes(location.origin)) return
     // The background may be restarting, or the extension may have been updated.
-    const send = (r: MediaReport) => void browser.runtime.sendMessage(r).catch(() => {})
+    const send = (r: MediaReport | { kind: 'frameGone' }) =>
+      void browser.runtime.sendMessage(r).catch(() => {})
     const scanner = new MediaScanner(send)
     let on = false
     const set = (next: boolean) => {
@@ -37,7 +38,7 @@ export default defineContentScript({
     // A removed iframe or a page left behind has no video any more. It can come back from the
     // back and forward cache.
     ctx.addEventListener(window, 'pagehide', () => {
-      if (on) send({ kind: 'mediaReport', candidates: [], encrypted: false, settled: false })
+      if (on) send({ kind: 'frameGone' })
       set(false)
     })
     ctx.addEventListener(window, 'pageshow', (ev) => {

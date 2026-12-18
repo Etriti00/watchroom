@@ -32,7 +32,7 @@ test.describe('extension', () => {
         }
       ).chrome.runtime.getManifest(),
     )
-    expect([...(manifest.permissions ?? [])].sort()).toEqual(['storage', 'webRequest'])
+    expect([...(manifest.permissions ?? [])].sort()).toEqual(['storage'])
     expect(manifest.host_permissions).toEqual(['http://*/*', 'https://*/*'])
     expect(JSON.stringify(manifest)).not.toContain('<all_urls>')
     await ctx.close()

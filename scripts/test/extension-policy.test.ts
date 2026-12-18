@@ -24,7 +24,7 @@ function good(): Manifest {
   return {
     version: '0.1.0',
     minimum_chrome_version: '116',
-    permissions: ['storage', 'webRequest'],
+    permissions: ['storage'],
     host_permissions: ['http://*/*', 'https://*/*'],
     content_scripts: [
       { matches: ['https://watchroom.example/*'], js: ['content-scripts/bridge.js'] },
@@ -62,17 +62,24 @@ describe('checkManifest', () => {
 
   it.each<[string, (m: Manifest) => void, RegExp]>([
     ['cookies permission', (m) => m.permissions!.push('cookies'), /permissions must be exactly/],
-    [
-      'blocking webRequest',
-      (m) => m.permissions!.push('webRequestBlocking'),
-      /permissions must be/,
-    ],
+    ['webRequest', (m) => m.permissions!.push('webRequest'), /permissions must be exactly/],
     ['tabs permission', (m) => m.permissions!.push('tabs'), /permissions must be exactly/],
     ['wider hosts', (m) => (m.host_permissions = ['<all_urls>']), /host_permissions must be/],
     ['file access', (m) => m.host_permissions!.push('file:///*'), /host_permissions must be/],
     ['missing hosts', (m) => delete m.host_permissions, /host_permissions must be/],
     ['detector on all urls', (m) => (detector(m).matches = ['<all_urls>']), /must match exactly/],
     ['detector in the MAIN world', (m) => (detector(m).world = 'MAIN'), /MAIN world/],
+    [
+      'detector in opaque frames',
+      (m) => Object.assign(detector(m), { match_origin_as_fallback: true }),
+      /may not use match_origin_as_fallback/,
+    ],
+    ['developer tools page', (m) => Object.assign(m, { devtools_page: 'a.html' }), /devtools_page/],
+    [
+      'replaced new tab page',
+      (m) => Object.assign(m, { chrome_url_overrides: { newtab: 'a.html' } }),
+      /chrome_url_overrides/,
+    ],
     ['detector in about:blank', (m) => (detector(m).match_about_blank = true), /about_blank/],
     [
       'another script next to the detector',
@@ -354,5 +361,15 @@ describe('checkIcons (store icons)', () => {
       'icon icon/32.png is 48x48, expected 32x32',
       'icon icon/128.png has no alpha channel (PNG colour type 2, expected 6)',
     ])
+  })
+})
+
+describe('wildcards and credentials', () => {
+  it('refuses an app origin with a wildcard', () => {
+    expect(checkManifest(good(), { ...ctx, appOrigins: ['https://*'] }).join()).toMatch(/wildcard/)
+  })
+
+  it.each(['document.cookie', "['requestHeaders']", "['extraHeaders']"])('flags %s', (code) => {
+    expect(scanBundle('background.js', code, []).map((f) => f.rule)).toEqual(['credential-access'])
   })
 })

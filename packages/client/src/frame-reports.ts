@@ -28,8 +28,15 @@ export const MAX_CANDIDATES_PER_FRAME = 20
 export class FrameReports {
   private readonly frames = new Map<number, FrameReport>()
 
-  /** Replaces the earlier report of the same frameId. The data is copied. */
+  /**
+   * Replaces the earlier report of the same frameId. The data is copied. A frame without media is
+   * not kept, so a page full of empty ad frames cannot crowd out the player's.
+   */
   update(report: FrameReport): void {
+    if (report.candidates.length === 0) {
+      this.frames.delete(report.frameId)
+      return
+    }
     if (!this.frames.has(report.frameId) && this.frames.size >= MAX_FRAMES) return
     this.frames.set(report.frameId, {
       frameId: report.frameId,

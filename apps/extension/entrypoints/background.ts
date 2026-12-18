@@ -1,7 +1,7 @@
 import { BridgeToExtension, type BridgeFromExtension } from '@watchroom/protocol'
 import { MediaDetector } from '../src/media-detector'
 import { APP_ORIGINS, Binding, PortFrame, RuntimeRequest, wsUrlAllowed } from '../src/shared'
-import { urlForMediaId } from '../src/sites'
+import { SITES, urlForMediaId } from '../src/sites'
 
 const BINDING_KEY = 'binding'
 
@@ -11,20 +11,20 @@ async function getBinding(): Promise<Binding | null> {
   return parsed.success ? parsed.data : null
 }
 
-function senderOrigin(sender: Browser.runtime.MessageSender): string | null {
-  try {
-    return sender.url ? new URL(sender.url).origin : null
-  } catch {
-    return null
-  }
+const SITE_ORIGINS = new Set(SITES.flatMap((s) => s.hosts.map((h) => `https://${h}`)))
+
+/**
+ * Which of our scripts may be talking, from what the browser says about the sender. The detector
+ * runs on every page, so a site that took over its own page process can send any message.
+ */
+function senderRole(sender: Browser.runtime.MessageSender | undefined): 'app' | 'player' | 'page' {
+  if (sender?.frameId !== 0 || !sender.url) return 'page'
+  const origin = sender.origin ?? new URL(sender.url).origin
+  if (APP_ORIGINS.includes(origin)) return 'app'
+  return SITE_ORIGINS.has(origin) ? 'player' : 'page'
 }
 
-async function handleBridge(
-  payload: unknown,
-  origin: string | null,
-): Promise<BridgeFromExtension | null> {
-  // Only the bridge script running on our own app origin may bind rooms.
-  if (!origin || !APP_ORIGINS.includes(origin)) return null
+async function handleBridge(payload: unknown): Promise<BridgeFromExtension | null> {
   const msg = BridgeToExtension.safeParse(payload)
   if (!msg.success) return null
   switch (msg.data.type) {
@@ -49,34 +49,41 @@ async function handleBridge(
 
 export default defineBackground(() => {
   const detector = new MediaDetector()
-  // A restarted worker starts empty, so it asks every tab to report again.
-  const ready = detector
-    .resume()
-    .catch((err: unknown) => console.error('[watchroom] detector start failed', err))
 
   browser.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     const req = RuntimeRequest.safeParse(raw)
     if (!req.success || sender.id !== browser.runtime.id) return false
     const r = req.data
+    const role = senderRole(sender)
+    const tabId = sender.tab?.id
+    const { frameId, documentId } = sender
     const run = async () => {
-      if (r.kind === 'bridge') {
-        const reply = await handleBridge(r.payload, senderOrigin(sender))
-        if (reply?.type === 'ext.bound' && sender.tab?.id !== undefined)
-          await detector.setPartyTab(sender.tab.id)
-        return reply
-      }
-      if (r.kind === 'inParty') return (await detector.partyTab()) !== null
-      if (r.kind === 'mediaReport') {
-        await ready
-        if (sender.tab?.id !== undefined && sender.frameId !== undefined)
-          detector.report(sender.tab.id, sender.frameId, r)
+      // Every page may send these three. They reveal only whether a party is open.
+      if (r.kind === 'inParty') return detector.isOn()
+      if (r.kind === 'mediaReport' || r.kind === 'frameGone') {
+        if (tabId === undefined || frameId === undefined) return null
+        if (r.kind === 'frameGone') await detector.frameGone(tabId, frameId, documentId)
+        else await detector.report(tabId, frameId, documentId, r)
         return null
       }
+      if (r.kind === 'bridge') {
+        // Only the bridge script running on our own app origin may bind rooms.
+        if (role !== 'app') return null
+        const reply = await handleBridge(r.payload)
+        // The room works without the detector, so a failure there must not hide the reply.
+        if (reply?.type === 'ext.bound' && tabId !== undefined)
+          detector
+            .join(tabId, reply.roomId)
+            .catch((err: unknown) => console.error('[watchroom] detector start failed', err))
+        else if (reply === null && (await getBinding()) === null) await detector.leave()
+        return reply
+      }
+      // The rest reaches the room as this member, so only the streaming sites' player may ask.
+      if (role !== 'player') return null
       if (r.kind === 'getBinding') return getBinding()
       if (r.kind === 'openTitle') {
         const target = urlForMediaId(r.mediaId)
-        if (target && sender.tab?.id !== undefined)
-          await browser.tabs.update(sender.tab.id, { url: target.url })
+        if (target && tabId !== undefined) await browser.tabs.update(tabId, { url: target.url })
         return null
       }
       return null
@@ -89,6 +96,7 @@ export default defineBackground(() => {
   // (the content script keeps playing and reconnects through a new port).
   browser.runtime.onConnect.addListener((port) => {
     if (port.name !== 'ws' || port.sender?.id !== browser.runtime.id) return
+    if (senderRole(port.sender) !== 'player') return port.disconnect()
     let ws: WebSocket | null = null
     const send = (f: PortFrame) => {
       try {

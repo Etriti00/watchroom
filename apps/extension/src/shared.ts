@@ -36,6 +36,8 @@ export const RuntimeRequest = z.discriminatedUnion('kind', [
   // Whether a party tab is open: a plain boolean, never the binding or its token.
   z.object({ kind: z.literal('inParty') }),
   MediaReport,
+  // The sender's document was closed or left.
+  z.object({ kind: z.literal('frameGone') }),
 ])
 export type RuntimeRequest = z.infer<typeof RuntimeRequest>
 

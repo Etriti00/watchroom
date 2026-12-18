@@ -17,8 +17,8 @@ const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 
   version: string
 }
 
-// Access to all sites and webRequest serve the video detector only (ADR 0020). It is off without
-// an open party tab, listens without headers or cookies, and cannot change a request. No cookies permission.
+// Access to all sites serves the video detector only (ADR 0020). It is off without an open party
+// tab. No cookies or webRequest permission.
 export default defineConfig({
   manifestVersion: 3,
   hooks: {

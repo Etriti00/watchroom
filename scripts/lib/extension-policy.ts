@@ -9,9 +9,14 @@ export interface ContentScript {
   world?: string
   all_frames?: boolean
   match_about_blank?: boolean
+  run_at?: string
 }
 
 export interface Manifest {
+  manifest_version?: number
+  name?: string
+  description?: string
+  background?: unknown
   version?: string
   icons?: Record<string, string>
   action?: { default_title?: string; default_icon?: Record<string, string> }
@@ -36,10 +41,9 @@ export interface Manifest {
 
 /**
  * Every web page, for the video detector (ADR 0020). Nothing wider: no file:, ftp: or <all_urls>.
- * Plain webRequest only observes; webRequestBlocking, cookies and tabs stay out.
  */
 export const ALL_PAGES: readonly string[] = ['http://*/*', 'https://*/*']
-export const EXTENSION_PERMISSIONS: readonly string[] = ['storage', 'webRequest']
+export const EXTENSION_PERMISSIONS: readonly string[] = ['storage']
 
 /** The gecko id the config falls back to; a release must replace it (hardening 17m). */
 export const PLACEHOLDER_GECKO_ID = 'watchroom@watchroom.example'
@@ -130,6 +134,32 @@ export interface ManifestContext {
 
 export const MIN_CHROME_VERSION = 116
 
+/** Everything else is refused, so a new browser feature cannot widen a build unnoticed. */
+const MANIFEST_KEYS = new Set([
+  'manifest_version',
+  'name',
+  'description',
+  'version',
+  'icons',
+  'action',
+  'minimum_chrome_version',
+  'permissions',
+  'host_permissions',
+  'background',
+  'content_scripts',
+  'web_accessible_resources',
+  'browser_specific_settings',
+])
+const CONTENT_SCRIPT_KEYS = new Set([
+  'matches',
+  'js',
+  'css',
+  'world',
+  'all_frames',
+  'match_about_blank',
+  'run_at',
+])
+
 export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   const errors: string[] = []
   const perms = m.permissions ?? []
@@ -141,16 +171,8 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
     errors.push(
       `host_permissions must be exactly ${JSON.stringify(ALL_PAGES)}, got ${JSON.stringify(m.host_permissions ?? [])}`,
     )
-  for (const key of [
-    'optional_host_permissions',
-    'optional_permissions',
-    'externally_connectable',
-    'update_url',
-    'key',
-    'content_security_policy',
-  ] as const) {
-    if (m[key] !== undefined) errors.push(`${key} is not allowed`)
-  }
+  for (const key of Object.keys(m))
+    if (!MANIFEST_KEYS.has(key)) errors.push(`${key} is not allowed`)
 
   for (const origin of ctx.appOrigins) {
     const problem = appOriginProblem(origin)
@@ -171,6 +193,8 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   for (const cs of m.content_scripts ?? []) {
     const name = (cs.js ?? []).join(',') || '(no js)'
     const matches = cs.matches ?? []
+    for (const key of Object.keys(cs))
+      if (!CONTENT_SCRIPT_KEYS.has(key)) errors.push(`content script ${name} may not use ${key}`)
     if (!matches.length) errors.push(`content script ${name} has no matches`)
     if ((cs.js ?? []).length === 1 && cs.js?.[0] === ctx.detectorScript) {
       if (!sameSet(matches, ALL_PAGES))
@@ -239,6 +263,7 @@ export function appOriginProblem(origin: string): string | null {
   } catch {
     return 'is not a URL'
   }
+  if (origin.includes('*')) return 'must not contain a wildcard'
   if (url.origin !== origin) return 'must be an exact origin (no path, slash or whitespace)'
   if (url.protocol !== 'https:') return 'must be https'
   if (LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost'))
@@ -266,6 +291,8 @@ export interface ScanAllow {
  * forms; the MV3 default CSP remains the runtime backstop for everything else.
  */
 export const SCAN_RULES: ScanRule[] = [
+  // Cookies and request headers: the extension never reads them.
+  { id: 'credential-access', pattern: /document\.cookie|extraHeaders|requestHeaders/g },
   { id: 'localhost', pattern: /localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0/g },
   // import("https://...") and protocol relative import("//...").
   { id: 'remote-import', pattern: /import\(\s*["'`](?:https?:)?\/\//g },

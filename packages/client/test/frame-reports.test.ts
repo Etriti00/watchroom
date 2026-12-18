@@ -116,6 +116,15 @@ describe('FrameReports', () => {
     expect(mainOf(fr)?.frameId).toBe(0)
   })
 
+  it('does not count frames without media towards MAX_FRAMES', () => {
+    const fr = new FrameReports()
+    for (let i = 0; i < MAX_FRAMES; i++) fr.update(report(i))
+    fr.update(report(MAX_FRAMES, { candidates: [candidate({ id: 'player' })] }))
+    expect(mainOf(fr)?.candidate.id).toBe('player')
+    fr.update(report(MAX_FRAMES))
+    expect(mainOf(fr)).toBeNull()
+  })
+
   it('keeps only the first MAX_CANDIDATES_PER_FRAME candidates', () => {
     const fr = new FrameReports()
     const best = candidate({ id: 'best', paused: false, visibleArea: 999999 })
