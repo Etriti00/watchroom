@@ -59,7 +59,7 @@ export interface SimResult {
   startsAfterSettle: number
   /**
    * When the rate had been within 0.0005 of 1 for 1500 ms in a row, as waitUntilSettled in
-   * tests/fixtures/room.ts measures it, counted from the stall or clock step if any; null if never.
+   * tests/fixtures/room.ts measures it, counted from the end of a stall (after its skipped ticks) or from a clock step, if any; null if never.
    */
   calmAtMs: number | null
   /** True drift at the end, against the expected position after any clock step. */

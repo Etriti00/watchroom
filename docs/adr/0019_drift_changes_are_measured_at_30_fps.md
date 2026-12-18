@@ -23,7 +23,7 @@ A redesign (`docs/superpowers/specs/2026-12-18-drift-settle-redesign.md`) kept t
 ## Consequences
 
 * Simulator results depend on its player models. They rank controllers the way CI did (#40 worse than the band), but absolute settle times do not match CI: the simulation counts from the moment the drift appears, a test from when it starts waiting, and the redraw rate is a guess. That is why the gate checks hunting and generous budgets, not the 5 s J1 budget. A change that passes the gate still needs the browser runs: J1 and `tests/e2e/party.spec.ts:116` repeated.
-* The floored check sits at its limit on the band (6 cases with exactly 3 starts). The gate is deterministic (seeded), so this cannot flake, but a controller change may need its limit argued in the PR.
+* Two checks sit at their limits on the band: the floored one (6 cases with exactly 3 starts) and the re-anchored one at redraw 0.6 (96 cases with exactly 2 starts). The gate is deterministic (seeded), so this cannot flake, but a controller change may need its limit argued in the PR.
 * Calibrating `redraw` from a capture of real readings would let the gate check the 5 s budget too.
 * The 300 ms stall case needs about 9 s to settle for every version: that is the 5 % rate span, not a defect.
 * Low frame rate restarts (#41) are visible in the matrix and remain open.
