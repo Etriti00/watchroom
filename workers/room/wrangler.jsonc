@@ -19,4 +19,20 @@
   // Extra trusted app origins (the Worker's own origin is always trusted). Local dev origins
   // live in .dev.vars so they never reach a deployed Worker.
   "vars": { "APP_ORIGINS": "" },
+  // Staging (plan item 5b): its own Worker, Durable Object namespace and metrics dataset, so it
+  // shares no state or numbers with production. Bindings, variables and datasets are not inherited
+  // by a named environment, so each is repeated here. Deploy with --env staging, and pass
+  // ENVIRONMENT on the command line, never here (docs/ops/owner_checklist.md).
+  "env": {
+    "staging": {
+      "name": "watchroom-staging",
+      "analytics_engine_datasets": [
+        { "binding": "METRICS", "dataset": "watchroom_metrics_staging" },
+      ],
+      "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
+      "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+      "observability": { "logs": { "enabled": true, "invocation_logs": false } },
+      "vars": { "APP_ORIGINS": "" },
+    },
+  },
 }

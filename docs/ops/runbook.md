@@ -5,8 +5,8 @@ What to do when something breaks. Every step names its command or console path, 
 ## First five minutes
 
 1. Is the service up? `curl -s https://<app origin>/health/live` returns `{"status":"ok"}`. `curl -s -o /dev/null -w '%{http_code}' https://<app origin>/health/ready` returns `200`. A `503` from ready means a required secret or variable is missing (hardening spec section 14), a test only override is set, or the Durable Object cannot be reached. The Workers Logs line `ready.unavailable` names the setting when it is configuration.
-2. Did something just change? `pnpm --filter @watchroom/room exec wrangler deployments list` shows the last 10 deployments with their times. A deploy shortly before the symptom is the first suspect. Roll it back (below), then investigate.
-3. Errors: Cloudflare dashboard, Workers & Pages, `watchroom`, Logs (Workers Logs). Filter on `level = "error"`. Lines carry `roomHash`, `requestId` and `connId`, never names, tokens or room ids.
+2. Did something just change? `pnpm --filter @watchroom/room exec wrangler deployments list --env=""` (production; `--env staging` for staging) shows the last 10 deployments with their times. A deploy shortly before the symptom is the first suspect. Roll it back (below), then investigate.
+3. Errors: Cloudflare dashboard, Workers & Pages, `watchroom` (`watchroom-staging` for staging), Logs (Workers Logs). Filter on `level = "error"`. Lines carry `roomHash`, `requestId` and `connId`, never names, tokens or room ids.
 
 ## Probe failed (issue labelled `probe`)
 
@@ -34,17 +34,28 @@ Recovery is automatic: the next passing run closes the issue. If the probe is wr
 * `probe_failed`: see above.
 * Quota notifications (Cloudflare requests, LiveKit minutes): see the cost notes in the hardening spec, section 2.4. Without a paid plan the service stops at the quota until it resets. Tell friends, or lower the probe cadence if the probe is a large share.
 
+## Deploy token leaked
+
+When `CLOUDFLARE_API_TOKEN` may be exposed: a supply chain advisory for a package the deploy job installs (esbuild, workerd, wrangler, Vite and their dependencies), an unexpected Deploy staging run, or a deployment nobody made. The token can edit every Worker in the staging account and read their secrets and logs; it cannot reach production, which lives in another account (ADR 0018).
+
+1. Revoke first: in the staging account, My Profile, API Tokens, roll or delete the token. Store a new one with `gh secret set CLOUDFLARE_API_TOKEN` (read from a pipe, never as an argument).
+2. Check staging: `pnpm --filter @watchroom/room exec wrangler deployments list --env staging` (logged in to the staging account). Roll back any version nobody recognises (Rollback, below). Production needs no check unless its own credentials were also exposed.
+3. Rotate the staging Worker's secrets, as in the owner checklist, Staging steps 4 and 5: `LOG_SALT`, `CREATE_CODE`, `PROBE_CODE` (and `STAGING_PROBE_CODE` to match), and its LiveKit key and secret (in the `watchroom-staging` LiveKit project, which production never uses).
+4. Review Workers Logs from the time of exposure for `room.created` and `ws.open` volumes that do not match your own use.
+
 ## Rollback
 
 **Worker and web app.** The web app is served as the Worker's static assets, so one rollback covers both.
 
-1. `pnpm --filter @watchroom/room exec wrangler deployments list` and pick the version id before the bad one.
-2. `pnpm --filter @watchroom/room exec wrangler rollback <version-id>`.
-3. Verify: `wrangler deployments status` shows that version at 100 percent, the ready endpoint returns `200`, and Actions, Probe, Run workflow passes.
+Production uses `--env=""`, staging `--env staging`, on every command below.
+
+1. `pnpm --filter @watchroom/room exec wrangler deployments list --env=""` and pick the version id before the bad one.
+2. `pnpm --filter @watchroom/room exec wrangler rollback <version-id> --env=""`.
+3. Verify: `wrangler deployments status --env=""` shows that version at 100 percent, the ready endpoint returns `200`, and Actions, Probe, Run workflow passes.
 
 Rollback does not undo Durable Object storage or Durable Object migrations. A release that changes stored room state must be compatible with the previous code (expand and contract), or rolling back can break live rooms. Rooms expire 24 hours after going idle, which bounds how long old state can linger.
 
-The staging deploy with an approval gate (plan item 5b) does not exist yet. Until it does, deploys and rollbacks are run by hand with wrangler as above.
+Staging deploys itself on every push to `main` (`.github/workflows/deploy-staging.yml`, plan item 5b) and fails its run when health or the probe fails; roll staging back with the steps above and `--env staging`. Production has no approval gate, because GitHub Free offers none for a private repository: production deploys and rollbacks are run by hand with wrangler, after staging has passed.
 
 **Extension.** A store item cannot be rolled back. Publish a new version with a higher number that reverts the change: revert on `main`, bump `apps/extension/package.json`, tag `ext-v<version>` (README, Extension release). Sideloaded users can install the previous zip from its GitHub release.
 
