@@ -11,8 +11,8 @@ A redesign (`docs/superpowers/specs/2026-12-18-drift-settle-redesign.md`) kept t
 ## Decision
 
 * **A pure drift simulator** (`packages/sync-core/test/drift-sim.ts`) runs any controller version against three player models (floored to the frame grid, re-anchored per frame, Firefox style noise) at 24, 25, 30 and 60 fps, with the Chromium start loss, stalls, clock steps and skipped ticks. `drift-matrix.test.ts` prints the full table on demand (`DRIFT_MATRIX=1`, `DRIFT_IMPL=<path to another drift.ts>` to compare versions).
-* **An always on regression gate** (`drift-regression.test.ts`) runs a 30 fps grid of 288 cases per model in under a second. The 15 ms band controller passes it; #40 fails it (32 cases over 5 s, 10 over 8 s, up to 6 starts). Any change to `drift.ts` must pass it, and should be compared on the full matrix in its PR.
-* **The 15 ms settle band stays.** The redesign failed the gate (272 of 960 cases over 5 s against 16 for the band) and, like every version measured, still rests about one frame off. A reading cannot resolve drift below one frame step, so the controller alone cannot deliver #37. Issue #37 is closed as a known limit: a viewer within 15 ms of the host is not visible to people watching.
+* **An always on regression gate** (`drift-regression.test.ts`) runs a 30 fps grid of 288 cases per player model in under a second, with the re-anchored model at four redraw rates (0, 0.3, 0.6, 1) because the real rate is not measured yet. It checks for hunting (more than 2 starts per case for the re-anchored player, more than 3 for the floored one) and settle budgets of 6 s and 8 s. The 15 ms band controller passes every check; #40 fails three (re-anchored at redraw 0.3 and 1: 16 and 32 cases with more than 2 starts; floored: 11 cases over 8 s, up to 6 starts). Any change to `drift.ts` must pass it, and should be compared on the full matrix in its PR.
+* **The 15 ms settle band stays.** The redesign failed the measurement (on the full matrix, re-anchored player at 30 fps: 320 of 960 cases over 5 s and 704 restarts, against 80 and 256 for the band) and, like every version measured, still rests about one frame off. A reading cannot resolve drift below one frame step, so the controller alone cannot deliver #37. Issue #37 is closed as a known limit: a viewer within 15 ms of the host is not visible to people watching.
 
 ## Alternatives considered
 
@@ -22,7 +22,8 @@ A redesign (`docs/superpowers/specs/2026-12-18-drift-settle-redesign.md`) kept t
 
 ## Consequences
 
-* Simulator results depend on its player models. They agree with CI so far (1.7 % of settle waits over budget for the band, CI 8 of 8; 13 % for #40, CI 2 of 5), but a change that passes the gate still needs the browser runs: J1 and `tests/e2e/party.spec.ts:116` repeated.
-* The gate allows 2 of 288 re-anchored cases over 5 s, so a single aliasing corner does not fail the build.
+* Simulator results depend on its player models. They rank controllers the way CI did (#40 worse than the band), but absolute settle times do not match CI: the simulation counts from the moment the drift appears, a test from when it starts waiting, and the redraw rate is a guess. That is why the gate checks hunting and generous budgets, not the 5 s J1 budget. A change that passes the gate still needs the browser runs: J1 and `tests/e2e/party.spec.ts:116` repeated.
+* The floored check sits at its limit on the band (6 cases with exactly 3 starts). The gate is deterministic (seeded), so this cannot flake, but a controller change may need its limit argued in the PR.
+* Calibrating `redraw` from a capture of real readings would let the gate check the 5 s budget too.
 * The 300 ms stall case needs about 9 s to settle for every version: that is the 5 % rate span, not a defect.
 * Low frame rate restarts (#41) are visible in the matrix and remain open.

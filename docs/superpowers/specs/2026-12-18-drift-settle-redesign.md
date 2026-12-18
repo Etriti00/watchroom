@@ -8,12 +8,12 @@ Measured with `packages/sync-core/test/drift-sim.ts` (`DRIFT_MATRIX=1`, see `dri
 
 | Controller | Over 5 s | Restarted after settling | Final drift p95 |
 |---|---|---|---|
-| 15 ms band (2e46e89, kept) | 16 | 256 | 19 ms |
-| Zero crossing (#40) | 128 | 384 | 22 ms |
-| This design, all rules | 272 | 704 | 28 ms |
-| This design, hold only | 96 | 320 | 27 ms |
+| 15 ms band (2e46e89, kept) | 80 | 256 | 19 ms |
+| Zero crossing (#40) | 160 | 384 | 22 ms |
+| This design, all rules | 320 | 704 | 28 ms |
+| This design, hold only | 128 | 320 | 27 ms |
 
-The simulator agrees with CI: 1.7 % of settle waits over budget for the band (CI 8 of 8 passed), 13 % for #40 (CI failed 2 of 5). Two findings:
+Times count from the moment the drift appears, so they are longer than a test's wait; the ranking matches CI (#40 worse than the band), the absolute rates do not. Two findings:
 
 1. Rule 6 (learn the start loss only from a quiet baseline) leaves the learned loss at 0 instead of 25 ms, because frame steps rarely leave three quiet samples in a row.
 2. The final drift stays about one frame in every version. A reading cannot resolve drift below one frame step, so no controller alone can make a corrected viewer rest closer to zero than the band already does. Issue #37 was closed as a known limit.
@@ -26,7 +26,7 @@ The text below is the original proposal, unchanged.
 
 ## What the position reading really is
 
-`Html5Adapter.getPosition()` already does not floor to the last frame. It returns `mediaTime + (now - expectedDisplayTime) * playbackRate`, re-anchored on every `requestVideoFrameCallback`. The debugger's real Chromium logs (`C:/tmp/dbg/c1.json`) show the consequence. Within one anchor the reading is continuous (12.0 to 12.8 ms over many ticks). Between anchors it takes a level step of about one vsync: raw went -4.8 to +12.3 while the player moved only 1.7 ms per tick. So the error is a hidden, piecewise constant offset that steps by about 17 ms (vsync, 6.9 to 33 ms depending on display and fps), not smooth noise. The earlier simulations that floor the true drift to the frame grid are the pessimistic bound: they step by a whole frame (41.7 ms at 24 fps).
+`Html5Adapter.getPosition()` already does not floor to the last frame. It returns `mediaTime + (now - expectedDisplayTime) * playbackRate`, re-anchored on every `requestVideoFrameCallback`. The debugger's real Chromium logs (a local capture during #40, not committed) show the consequence. Within one anchor the reading is continuous (12.0 to 12.8 ms over many ticks). Between anchors it takes a level step of about one vsync: raw went -4.8 to +12.3 while the player moved only 1.7 ms per tick. So the error is a hidden, piecewise constant offset that steps by about 17 ms (vsync, 6.9 to 33 ms depending on display and fps), not smooth noise. The earlier simulations that floor the true drift to the frame grid are the pessimistic bound: they step by a whole frame (41.7 ms at 24 fps).
 
 Consequence: below the step size the true drift is unobservable. No stop rule can make every corrected viewer land at true zero. The achievable goals are: stop at the first observed crossing, never restart because of the step the crossing itself produced, and rest within one step of zero.
 

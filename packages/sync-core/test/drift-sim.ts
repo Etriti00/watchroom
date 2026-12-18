@@ -40,7 +40,13 @@ export interface SimCase {
   clockStep?: { atMs: number; ms: number }
   /** Every n-th tick is skipped (the gap becomes two ticks). */
   skipEvery?: number
-  /** A player that ignores playbackRate. */
+  /**
+   * `stepped` only: chance per tick that the lag is redrawn. The adapter re-anchors on every
+   * painted frame, so the real value lies between 0 (lag fixed by phase) and 1 (fresh each tick)
+   * and is not measured yet; the gate checks several. Default 0.6.
+   */
+  redraw?: number
+  /** A player that ignores playbackRate: it never moves off rate 1, so it pays no start loss. */
   ignoresRate?: boolean
   /** Simulated length in ms. Default 20 000. */
   durationMs?: number
@@ -92,12 +98,18 @@ export function simulate(make: () => Controller, c: SimCase): SimResult {
   let settled = false
   let seeks = 0
   let calmSince = 0
-  /** A stall or clock step restarts the settle clock, as a test waits after the event. */
   let eventAt = 0
   let calmAtMs: number | null = null
   let stallDone = false
   let clockDone = false
   let tick = 0
+
+  /** A stall or clock step restarts the settle clock, as a test waits after the event. */
+  const restartSettleClock = (now: number) => {
+    eventAt = now
+    calmSince = now
+    calmAtMs = null
+  }
 
   const reading = (now: number): number => {
     const truePos = 100_000 + now + drift
@@ -105,9 +117,9 @@ export function simulate(make: () => Controller, c: SimCase): SimResult {
     if (c.model === 'floored') {
       shown = Math.floor((truePos - c.phase) / frame) * frame + c.phase + (random() - 0.5) * 2
     } else if (c.model === 'stepped') {
-      // A new frame anchors the reading about once per frame; between ticks several frames
-      // pass, so the lag at a tick is a fresh draw within one frame most of the time.
-      if (random() < 0.6) lag = random() * frame
+      // A new frame anchors the reading; whether the lag at the next tick is new depends on
+      // where ticks fall against frames (see `redraw`).
+      if (random() < (c.redraw ?? 0.6)) lag = random() * frame
       shown = truePos - lag + (random() - 0.5) * 2
     } else {
       shown = truePos + (random() - 0.5) * 2 * jitter
@@ -119,16 +131,18 @@ export function simulate(make: () => Controller, c: SimCase): SimResult {
     tick++
     if (c.stall && !stallDone && now >= c.stall.atMs) {
       stallDone = true
-      eventAt = now
       drift -= c.stall.ms
       // The session skips ticks while the player buffers; the paused player does not move.
       now += Math.floor(c.stall.ms / TICK_MS) * TICK_MS
+      restartSettleClock(now)
     }
     if (c.clockStep && !clockDone && now >= c.clockStep.atMs) {
       clockDone = true
-      eventAt = now
       clockShift += c.clockStep.ms
+      restartSettleClock(now)
     }
+    // waitUntilSettled resolves 1500 ms after the rate last left 1, between ticks.
+    if (calmAtMs === null && now >= calmSince + QUIET_MS) calmAtMs = calmSince + QUIET_MS - eventAt
     const skip = c.skipEvery !== undefined && tick % c.skipEvery === 0
     if (!skip) {
       const expected = 100_000 + now
@@ -141,17 +155,13 @@ export function simulate(make: () => Controller, c: SimCase): SimResult {
         if (atRateOne(rate) && !atRateOne(a.rate)) {
           starts++
           if (settled) startsAfterSettle++
-          drift -= c.loss
+          if (!c.ignoresRate) drift -= c.loss
         }
         rate = a.rate
       }
     }
-    if (eventAt === now && now > 0) {
-      calmSince = now
-      calmAtMs = null
-    }
-    if (Math.abs(rate - 1) > 0.0005) calmSince = now
-    else if (calmAtMs === null && now - calmSince >= QUIET_MS) calmAtMs = now - eventAt
+    // The player holds the rate until the next tick, so calm can start only then.
+    if (Math.abs(rate - 1) > 0.0005) calmSince = now + TICK_MS
     if (starts > 0 && !d.isCorrecting && atRateOne(rate)) settled = true
     // The player moves for one tick at the chosen rate.
     if (!c.ignoresRate) drift += (rate - 1) * TICK_MS
