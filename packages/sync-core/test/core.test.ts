@@ -97,7 +97,7 @@ describe('applyControl rate', () => {
     expect(expectedPosition(next!, 13_000)).toBe(4500)
   })
 
-  it('rebases the paused position at effectiveAt', () => {
+  it('while paused keeps the position and when the pause takes effect', () => {
     const s = { ...loaded(), playing: false, position: 1000, serverTimeAtPosition: 10_000, rate: 1 }
     const next = applyControl(s, { a: 'rate', r: 2 }, 12_000)
     expect(next).not.toBeNull()
@@ -105,7 +105,8 @@ describe('applyControl rate', () => {
       playing: false,
       position: 1000,
       rate: 2,
-      serverTimeAtPosition: 12_000,
+      // Moving it later would let repeated speed changes postpone a pause forever.
+      serverTimeAtPosition: 10_000,
       revision: 1,
     })
   })

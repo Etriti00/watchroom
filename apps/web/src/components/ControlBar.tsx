@@ -210,10 +210,12 @@ function SpeedSelect(p: { rate: number; canControl: boolean; onChange: (r: Speed
           <option key={s} value={s}>{`${s}×`}</option>
         ))}
       </select>
-      <ChevronDown
-        className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-fg-muted"
-        aria-hidden
-      />
+      {p.canControl && (
+        <ChevronDown
+          className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-fg-muted"
+          aria-hidden
+        />
+      )}
     </div>
   )
 }

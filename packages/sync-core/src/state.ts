@@ -52,6 +52,9 @@ export function applyControl(
     case 'rate':
       if (state.mediaId === null) return null
       if (c.r === state.rate) return null
+      // While paused, keep when the pause takes effect: moving it later on every speed change
+      // would postpone the pause itself.
+      if (!state.playing) return { ...state, rate: c.r, revision: base.revision }
       return { ...base, position: at, rate: c.r }
     case 'load':
       return {
