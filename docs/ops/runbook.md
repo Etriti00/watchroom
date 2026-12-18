@@ -34,6 +34,15 @@ Recovery is automatic: the next passing run closes the issue. If the probe is wr
 * `probe_failed`: see above.
 * Quota notifications (Cloudflare requests, LiveKit minutes): see the cost notes in the hardening spec, section 2.4. Without a paid plan the service stops at the quota until it resets. Tell friends, or lower the probe cadence if the probe is a large share.
 
+## Deploy token leaked
+
+When `CLOUDFLARE_API_TOKEN` may be exposed: a supply chain advisory for a package the deploy job installs (esbuild, workerd, wrangler, Vite and their dependencies), an unexpected Deploy staging run, or a deployment nobody made. The token can edit every Worker in the account, production included.
+
+1. Revoke first: Cloudflare, My Profile, API Tokens, roll or delete the token. Store a new one with `gh secret set CLOUDFLARE_API_TOKEN` (read from a pipe, never as an argument).
+2. Check both Workers: `pnpm --filter @watchroom/room exec wrangler deployments list --env=""` and `... --env staging`. Roll back any version nobody recognises (Rollback, below).
+3. Rotate the Worker secrets of both, as in the owner checklist, Cloudflare step 4: `LOG_SALT`, `CREATE_CODE`, `PROBE_CODE` (and the GitHub `PROBE_CODE` or `STAGING_PROBE_CODE` to match), and the LiveKit key and secret in each LiveKit project.
+4. Review Workers Logs from the time of exposure for `room.created` and `ws.open` volumes that do not match your own use.
+
 ## Rollback
 
 **Worker and web app.** The web app is served as the Worker's static assets, so one rollback covers both.

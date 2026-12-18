@@ -37,7 +37,7 @@ The repository is private on the free plan. GitHub refuses branch protection, re
 
 1. **Account and plan.** Choose the plan (parent design open question 3). Check that Workers Analytics Engine is listed under Workers & Pages for that plan.
 2. **Login.** `pnpm --filter @watchroom/room exec wrangler login`. Verify: `pnpm --filter @watchroom/room exec wrangler whoami` names your account.
-3. **Deploy token** (for the staging deploy workflow, plan item 5b, when it is built): My Profile, API Tokens, Create token, template "Edit Cloudflare Workers", limited to this account. Store it as a GitHub environment secret when 5b creates the environment, never in the repository. Verify: `CLOUDFLARE_API_TOKEN=<token> pnpm --filter @watchroom/room exec wrangler whoami` names the account. Then rotate it on a schedule.
+3. **Deploy token** (for the staging deploy workflow, plan item 5b, when it is built): My Profile, API Tokens, Create token, template "Edit Cloudflare Workers", limited to this account. Store it as the repository secret `CLOUDFLARE_API_TOKEN` (GitHub Free has no environment secrets for a private repository, ADR 0018), never in the repository. The template covers every Worker in the account, production included: it cannot be limited to one Worker. Verify: `CLOUDFLARE_API_TOKEN=<token> pnpm --filter @watchroom/room exec wrangler whoami` names the account. Then rotate it on a schedule, and at once if it may have leaked (runbook, Deploy token leaked).
 4. **Worker secrets.** Each command prompts for the value, or reads it from a pipe as in GitHub step 4:
    * `LOG_SALT`: `openssl rand -base64 32`.
    * `CREATE_CODE`: `openssl rand -base64 24`. Share it only with people allowed to create parties.
