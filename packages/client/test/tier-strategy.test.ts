@@ -12,6 +12,7 @@ describe('checkDirectUrl', () => {
     ['https://cdn.example.com/movies/2024/Big%20Buck%20Bunny.1080p.mp4', 'mp4'],
     ['https://cdn.example.com/shows/season-01/S01E02.mp4', 'mp4'],
     ['https://cdn.example.com/hls/bbb_1080p_60fps/index.m3u8', 'hls'],
+    ['https://cdn.example.com/1080p60fps/episode12.mp4', 'mp4'],
   ])('accepts the public link %s', (url, format) => {
     expect(checkDirectUrl(url)).toEqual({ ok: true, url, format })
   })
@@ -35,6 +36,8 @@ describe('checkDirectUrl', () => {
     ['https://192-168-1-1.example.com/a.mp4', 'private_host'],
     ['https://localtest.me/a.mp4', 'private_host'],
     ['https://nas.corp/a.mp4', 'private_host'],
+    ['https://nas.test/a.mp4', 'private_host'],
+    ['https://router.asus.com/a.mp4', 'private_host'],
     ['https://fritz.box/a.mp4', 'private_host'],
     ['https://nas.tail1234.ts.net./a.mp4', 'private_host'],
     ['https://cdn.example.com/watch', 'unknown_format'],
@@ -55,6 +58,12 @@ describe('checkDirectUrl', () => {
     'https://cdn.example.com/5f4dcc3b5aa765d6/a.mp4',
     'https://cdn.example.com/s/X1TMPO2hLJ8kQz7tYbR3vw/a.mp4',
     'https://cdn.example.com/1766100000/a.mp4',
+    'https://cdn.example.com/d/7XQ2K9LMNPR4A/Movie.2024.1080p.mp4',
+    'https://cdn.example.com/dl/2k9x7qm4vz1/a.mp4',
+    'https://cdn.example.com/a1b2c3d4e5f6/a.mp4',
+    'https://cdn.example.com/v/7XQ2K9LMNPR4A.mp4',
+    'https://5f4dcc3b5aa765d61d8327deb882cf99.cdn.example.com/a.mp4',
+    'https://3f2504e0-4f89-41d3-9a0c-0305e82c3301.example.com/a.mp4',
     'https://cdn.example.com/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl/a.m3u8',
     'https://cdn.example.com/exp%3D1%7Ehmac%3Dsecret/a.mp4',
     'https://cdn.example.com/st,secret,1/a.mp4',

@@ -21,7 +21,7 @@ const FORMATS: Record<string, DirectFormat> = {
 
 /** Names that resolve to the viewer's own machine or network, or to an address in the name. */
 const PRIVATE_NAME =
-  /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|private|corp|lan|home|arpa|fritz\.box|ts\.net|plex\.direct|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)$/
+  /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|private|corp|lan|home|arpa|fritz\.box|ts\.net|plex\.direct|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me|lacolhost\.com|traefik\.me|test|ip|router\.asus\.com|routerlogin\.net)$/
 
 /** A name check only: it cannot see where DNS points, so the player must not rely on it alone. */
 function isPrivateHost(host: string): boolean {
@@ -31,6 +31,12 @@ function isPrivateHost(host: string): boolean {
   if (/(?:^|[.-])\d{1,3}(?:[.-]\d{1,3}){3}(?:[.-]|$)/.test(name)) return true
   return !name.includes('.') || PRIVATE_NAME.test(name)
 }
+
+const UUID = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i
+
+/** Words that mix letters and digits but are ordinary: `1080p60fps`, `episode12`, `Season1`. */
+const ORDINARY_MIX =
+  /^(?:\d{3,4}p\d{0,3}(?:fps)?|[a-z]+\d{1,4}p?|[A-Z]+\d{1,4}|(?:[A-Z][a-z]{2,})+\d{1,4}p?)$/
 
 /**
  * Whether a path part could be a signature or token rather than a name. It must look like an
@@ -44,14 +50,14 @@ function mayCarryAccess(segment: string, isFile: boolean): boolean {
     return true
   }
   if (!(isFile ? /^[A-Za-z0-9._ -]{1,100}$/ : /^[A-Za-z0-9_ -]{0,32}$/).test(s)) return true
-  if (/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.test(s)) return true
+  if (UUID.test(s)) return true
   return s
     .split(/[._ -]/)
     .some(
       (w) =>
         w.length >= 24 ||
         /^\d{10,}$/.test(w) ||
-        (/\d/.test(w) && /[a-z]/i.test(w) && w.length >= 16) ||
+        (/\d/.test(w) && /[a-z]/i.test(w) && w.length >= 8 && !ORDINARY_MIX.test(w)) ||
         (/\d/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w)),
     )
 }
@@ -74,9 +80,11 @@ export function checkDirectUrl(raw: string | null): DirectCheck {
   if (u.protocol !== 'https:') return { ok: false, reason: 'not_https' }
   // A custom port usually means a home server.
   if (u.port || isPrivateHost(u.hostname)) return { ok: false, reason: 'private_host' }
+  // Some sites give each session its own host name.
+  const signedHost = UUID.test(u.hostname) || /[0-9a-f]{16}/.test(u.hostname)
   const segments = u.pathname.split('/')
   const signedPath = segments.some((s, i) => mayCarryAccess(s, i === segments.length - 1))
-  if (u.username || u.password || u.search || u.hash || signedPath)
+  if (u.username || u.password || u.search || u.hash || signedHost || signedPath)
     return { ok: false, reason: 'credentials_in_url' }
   const ext = segments
     .at(-1)

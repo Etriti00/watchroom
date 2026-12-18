@@ -29,5 +29,5 @@ Hosts want to share video from sites the extension does not know, without pastin
 
 - Capture quality depends on the host's upload speed, and LiveKit minutes are used more often (see ADR 0006).
 - Some harmless links, such as those with a query string or an id in the path, are not offered for direct playback.
-- The link check reads only the text of the link. It cannot recognize a short token that looks like a word, or see that a public name resolves to a private address. The host's confirmation is the last step, and the server and the guest's player must repeat the check.
+- The link check reads only the text of the link. It cannot recognize a token that looks like a word, such as one made only of letters or split into short pieces, or see that a public name resolves to a private address. The host's confirmation is the last step, and the server and the guest's player must repeat the check.
 - Users see a broad permission warning, and store review will be stricter.
