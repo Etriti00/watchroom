@@ -110,7 +110,7 @@ export const m = {
   shareIssue: {
     black_picture: {
       title: 'The shared picture is black',
-      help: 'Protected sites like Netflix always share as black. With the Watchroom extension, everyone plays the title on their own account, in sync.',
+      help: 'Protected sites like Netflix can share as black, depending on the computer. With the Watchroom extension, everyone plays the title on their own account, in sync.',
     },
     no_tab_audio: {
       title: 'Your friends hear no sound',
