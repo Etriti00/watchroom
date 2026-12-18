@@ -233,8 +233,8 @@ export function useCall(client: RoomClient, enabled: boolean) {
             selfBrowserSurface: 'exclude',
           },
           {
-            videoEncoding: { maxBitrate: 8_000_000, maxFramerate: 30 },
             videoCodec: 'vp9',
+            // Screen shares ignore videoEncoding.
             screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30 },
           },
         )

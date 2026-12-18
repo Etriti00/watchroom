@@ -241,7 +241,7 @@ function TabView(p: StageProps) {
     if (audioRef.current) audioRef.current.volume = p.volume
   }, [p.volume, p.screen])
 
-  // Cinema mode: hide cursor and signal idle after 3 s without movement.
+  // Cinema mode: hide the cursor after 3 s without movement.
   useEffect(() => {
     if (p.sharing || !p.screen) return
     let timer: ReturnType<typeof setTimeout>
@@ -271,7 +271,7 @@ function TabView(p: StageProps) {
   }
   if (!p.screen) return <Card>{m.connecting}…</Card>
   return (
-    <div className={`h-full w-full${idle ? ' cursor-none' : ''}`} data-cinema={idle || undefined}>
+    <div className={`h-full w-full${idle ? ' cursor-none' : ''}`}>
       <video
         ref={ref}
         className="h-full w-full object-contain"
