@@ -58,7 +58,7 @@ Do the steps in order. Each secret comes from `openssl` and is used for nothing 
 
 1. **A separate Cloudflare account,** on the Free plan, with an email address other than production's. Log wrangler in to it only while setting secrets (`wrangler logout` and log in again to production afterwards), or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for the staging account in that shell.
 2. **workers.dev address.** Dashboard, Workers & Pages. On a new account, choose your `workers.dev` subdomain when asked. The staging address is `https://watchroom-staging.<subdomain>.workers.dev`. Verify: the subdomain is shown on that page.
-3. **LiveKit project for staging:** LiveKit steps 1 and 2 below, as a separate project named for staging. Note its URL (`wss://<project>.livekit.cloud`), API key and API secret.
+3. **LiveKit project for staging:** create a project as in LiveKit steps 1 and 2 below, but name it for staging (`watchroom-staging`) and never use it for production. Note its URL (`wss://<project>.livekit.cloud`), API key and API secret.
 4. **Worker secrets.** The first command creates the `watchroom-staging` Worker when wrangler asks; answer yes.
    ```sh
    w() { pnpm --filter @watchroom/room exec wrangler "$@" --env staging; }
