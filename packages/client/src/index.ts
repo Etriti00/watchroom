@@ -2,6 +2,7 @@ import { SyncSession, type PlayerAdapter } from '@watchroom/sync-core'
 import type { RoomClient } from './room-client.js'
 
 export * from './room-client.js'
+export * from './black-picture.js'
 export * from './html5-adapter.js'
 export * from './media-heuristics.js'
 export * from './frame-reports.js'

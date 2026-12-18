@@ -46,7 +46,8 @@ export const m = {
   useSitesHelp:
     'Everyone plays the title on their own account and the Watchroom extension keeps you in sync.',
   extensionMissing: 'Install the Watchroom extension to sync streaming sites.',
-  extensionReady: 'Extension connected. Open the title in another tab and click “Use this tab”.',
+  extensionReady:
+    'Extension connected. Open the title in another tab and click “Watch with your party”.',
   playingOnSite: (site: string) => `Playing on ${site}`,
   openOnSite: (site: string) => `Open on ${site}`,
   siteHelp: 'The video plays in your own streaming tab. Keep this tab open for chat and calls.',
@@ -103,6 +104,23 @@ export const m = {
   linkError: 'This link does not allow other sites to play it. Try sharing a tab instead.',
   newHost: (name: string) => `${name} is now the host`,
   sharing: 'You are sharing a tab',
+  stopSharing: 'Stop sharing',
+  useExtension: 'Use the extension',
+  waitingForShare: 'Waiting for the shared tab',
+  shareIssue: {
+    black_picture: {
+      title: 'The shared picture is black',
+      help: 'Protected sites like Netflix can share as black, depending on the computer. With the Watchroom extension, everyone plays the title on their own account, in sync.',
+    },
+    no_tab_audio: {
+      title: 'Your friends hear no sound',
+      help: 'Stop sharing, share the tab again, and turn on “Also share tab audio” in the window your browser shows.',
+    },
+    no_audio_for_surface: {
+      title: 'Your friends hear no sound',
+      help: 'Windows and whole screens often share without sound. Stop sharing, then share the browser tab itself.',
+    },
+  },
   headphones: 'Use headphones so the call does not echo the movie.',
   changeSource: 'Change',
   tooFast: 'You are sending messages too fast.',

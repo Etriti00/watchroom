@@ -1,12 +1,26 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ExternalLink, Link2, MonitorUp, Puzzle, Sparkles, Users } from 'lucide-react'
+import {
+  AlertTriangle,
+  ExternalLink,
+  Link2,
+  MonitorUp,
+  Puzzle,
+  Sparkles,
+  Users,
+} from 'lucide-react'
 import {
   classifyUrl,
   type MediaSource,
   type PlaybackState,
   type Reaction,
 } from '@watchroom/protocol'
-import { Html5Adapter, bindPlayer, mediaIdForUrl, type RoomClient } from '@watchroom/client'
+import {
+  Html5Adapter,
+  bindPlayer,
+  mediaIdForUrl,
+  type CaptureIssue,
+  type RoomClient,
+} from '@watchroom/client'
 import type { PlayerAdapter } from '@watchroom/sync-core'
 import type { VideoTrack, RemoteTrack } from 'livekit-client'
 import { m, REACTION_EMOJI } from '../lib/messages'
@@ -30,6 +44,9 @@ interface StageProps {
   volume: number
   screen: { identity: string; video: VideoTrack; audio: RemoteTrack | null } | null
   sharing: boolean
+  /** This person's tab is the party's source, even if it is not being shared right now. */
+  ownShare: boolean
+  shareIssues: CaptureIssue[]
   onShareTab: () => void
   callReady: boolean
   extension: string | null
@@ -38,7 +55,9 @@ interface StageProps {
 }
 
 export function Stage(p: StageProps) {
-  const src = p.playback.source
+  // After stopping, the host picks what is next instead of waiting for their own share.
+  const stopped = p.ownShare && !p.sharing
+  const src = stopped ? null : p.playback.source
   return (
     <div
       className={`theater relative flex h-full w-full justify-center bg-black ${
@@ -47,7 +66,7 @@ export function Stage(p: StageProps) {
           : 'items-center overflow-hidden'
       }`}
     >
-      {src === null && <SourcePicker {...p} />}
+      {src === null && <SourcePicker {...p} stopped={stopped} />}
       {src?.kind === 'url' && <UrlPlayer key={src.url} source={src} {...p} />}
       {src?.kind === 'youtube' && <YouTubePlayer key={src.videoId} source={src} {...p} />}
       {src?.kind === 'tab' && <TabView {...p} />}
@@ -263,15 +282,49 @@ function TabView(p: StageProps) {
   }, [watching])
 
   if (p.sharing) {
+    // One at a time: without a picture, sound does not matter yet.
+    const issue = p.shareIssues[0]
     return (
       <Card>
         <MonitorUp className="mx-auto size-8 text-accent" aria-hidden />
         <h2 className="mt-3 text-xl font-semibold">{m.sharing}</h2>
         <p className="mt-2 text-fg-muted">{m.headphones}</p>
+        <div role="status">
+          {issue && (
+            <div className="mt-4 flex gap-3 rounded-control border border-warning p-4 text-left">
+              <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
+              <div>
+                <p className="font-semibold">{m.shareIssue[issue].title}</p>
+                <p className="mt-1 text-sm text-fg-muted">{m.shareIssue[issue].help}</p>
+                {issue === 'black_picture' && !p.extension && (
+                  <p className="mt-1 text-sm text-fg-muted">{m.extensionMissing}</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+        {issue && (
+          <div className="mt-4 flex flex-wrap justify-center gap-3">
+            {issue === 'black_picture' && p.extension && (
+              <button
+                onClick={p.onUseExtension}
+                className="h-11 rounded-control px-5 font-semibold text-accent-fg brand-gradient"
+              >
+                {m.useExtension}
+              </button>
+            )}
+            <button
+              onClick={p.onShareTab}
+              className="h-11 rounded-control border border-line px-5 font-semibold hover:border-accent"
+            >
+              {m.stopSharing}
+            </button>
+          </div>
+        )}
       </Card>
     )
   }
-  if (!p.screen) return <Card>{m.connecting}…</Card>
+  if (!p.screen) return <Card>{m.waitingForShare}…</Card>
   return (
     <div className={`h-full w-full${idle ? ' cursor-none' : ''}`}>
       <video
@@ -347,8 +400,15 @@ function SitePanel({
 
 // ------------------------------------------------------------------ source picker
 
-function SourcePicker(p: StageProps) {
+function SourcePicker(p: StageProps & { stopped: boolean }) {
   const toast = useToast()
+  const title = useRef<HTMLHeadingElement>(null)
+  // The button that stopped the share is gone, so keyboard users continue here. A share can also end
+  // by itself while the host types in the chat; taking the focus would turn letters into shortcuts.
+  useEffect(() => {
+    const focused = document.activeElement
+    if (p.stopped && (!focused || focused === document.body)) title.current?.focus()
+  }, [p.stopped])
   const [url, setUrl] = useState('')
   const [err, setErr] = useState<string | null>(null)
 
@@ -387,7 +447,9 @@ function SourcePicker(p: StageProps) {
             <Users className="size-4" aria-hidden /> {m.emptyRoomTitle}. {m.emptyRoomBody}
           </p>
         )}
-        <h2 className="text-center text-2xl font-semibold">{m.pickTitle}</h2>
+        <h2 ref={title} tabIndex={-1} className="text-center text-2xl font-semibold outline-none">
+          {m.pickTitle}
+        </h2>
         <p className="mt-1 text-center text-fg-muted">{m.pickBody}</p>
         <form onSubmit={submit} noValidate className="mt-8">
           <label

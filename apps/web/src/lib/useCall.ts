@@ -22,6 +22,8 @@ export interface CallState {
   mic: boolean
   cam: boolean
   sharing: boolean
+  /** This browser's own share, to check what guests get. */
+  shared: { picture: MediaStreamTrack | null; hasAudio: boolean }
   tiles: CallTile[]
   /** Screen share video and audio published by `identity`. */
   screen: { identity: string; video: VideoTrack; audio: RemoteTrack | null } | null
@@ -34,6 +36,7 @@ const INITIAL: CallState = {
   mic: false,
   cam: false,
   sharing: false,
+  shared: { picture: null, hasAudio: false },
   tiles: [],
   screen: null,
   someoneSpeaking: false,
@@ -91,6 +94,10 @@ export function useCall(client: RoomClient, enabled: boolean) {
       mic: lp.isMicrophoneEnabled,
       cam: lp.isCameraEnabled,
       sharing: lp.isScreenShareEnabled,
+      shared: {
+        picture: lp.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack ?? null,
+        hasAudio: Boolean(lp.getTrackPublication(Track.Source.ScreenShareAudio)?.track),
+      },
       someoneSpeaking: remotes.some((p) => p.isSpeaking),
     }))
   }, [client])
