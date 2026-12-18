@@ -9,6 +9,9 @@ describe('checkDirectUrl', () => {
     ['https://cdn.example.com/a/clip.webm', 'webm'],
     ['https://cdn.example.com/a/master.M3U8', 'hls'],
     ['https://cdn.example.com/a/manifest.mpd', 'dash'],
+    ['https://cdn.example.com/movies/2024/Big%20Buck%20Bunny.1080p.mp4', 'mp4'],
+    ['https://cdn.example.com/shows/season-01/S01E02.mp4', 'mp4'],
+    ['https://cdn.example.com/hls/bbb_1080p_60fps/index.m3u8', 'hls'],
   ])('accepts the public link %s', (url, format) => {
     expect(checkDirectUrl(url)).toEqual({ ok: true, url, format })
   })
@@ -25,6 +28,15 @@ describe('checkDirectUrl', () => {
     ['https://192.168.1.4/a.mp4', 'private_host'],
     ['https://0x7f000001/a.mp4', 'private_host'],
     ['https://[::1]/a.mp4', 'private_host'],
+    ['https://cdn.example.com:8443/a.mp4', 'private_host'],
+    ['https://192-168-1-10.0123456789abcdef.plex.direct/a.mp4', 'private_host'],
+    ['https://127.0.0.1.nip.io/a.mp4', 'private_host'],
+    ['https://c0a80101.nip.io/a.mp4', 'private_host'],
+    ['https://192-168-1-1.example.com/a.mp4', 'private_host'],
+    ['https://localtest.me/a.mp4', 'private_host'],
+    ['https://nas.corp/a.mp4', 'private_host'],
+    ['https://fritz.box/a.mp4', 'private_host'],
+    ['https://nas.tail1234.ts.net./a.mp4', 'private_host'],
     ['https://cdn.example.com/watch', 'unknown_format'],
     ['https://cdn.example.com/a.mp4.html', 'unknown_format'],
   ])('refuses %s as %s', (url, reason) => {
@@ -39,6 +51,17 @@ describe('checkDirectUrl', () => {
     'https://cdn.example.com/a.mp4#access_token=secret',
     'https://cdn.example.com/hdnts=exp=1~hmac=secret/master.m3u8',
     `https://cdn.example.com/${'aB3_'.repeat(10)}/master.m3u8`,
+    'https://cdn.example.com/5f4dcc3b5aa765d61d8327deb882cf99/1766100000/a.mp4',
+    'https://cdn.example.com/5f4dcc3b5aa765d6/a.mp4',
+    'https://cdn.example.com/s/X1TMPO2hLJ8kQz7tYbR3vw/a.mp4',
+    'https://cdn.example.com/1766100000/a.mp4',
+    'https://cdn.example.com/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl/a.m3u8',
+    'https://cdn.example.com/exp%3D1%7Ehmac%3Dsecret/a.mp4',
+    'https://cdn.example.com/st,secret,1/a.mp4',
+    'https://cdn.example.com/3f2504e0-4f89-41d3-9a0c-0305e82c3301/a.m3u8',
+    'https://cdn.example.com/%E0%A4/a.mp4',
+    'https://cdn.example.com/a%2Fb/a.mp4',
+    `https://cdn.example.com/${'a1B2'.repeat(12)}.mp4`,
   ])('never returns a link that may carry the access of the host: %s', (url) => {
     const r = checkDirectUrl(url)
     expect(r).toEqual({ ok: false, reason: 'credentials_in_url' })
@@ -59,7 +82,13 @@ describe('planTier', () => {
 
   it.each([
     ['fails', () => Promise.resolve(false)],
-    ['throws', () => Promise.reject(new Error('CORS'))],
+    ['rejects', () => Promise.reject(new Error('CORS'))],
+    [
+      'throws at once',
+      () => {
+        throw new Error('bad url')
+      },
+    ],
   ])('offers no link when the probe %s', async (_name, probe) => {
     const plan = await planTier({ mediaUrl: OPEN, encrypted: false }, probe)
     expect(plan).toMatchObject({ tier: 'capture', direct: null, directBlocked: 'probe_failed' })

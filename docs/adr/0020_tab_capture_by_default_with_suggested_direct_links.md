@@ -10,8 +10,9 @@ Hosts want to share video from sites the extension does not know, without pastin
 
 - **Capture is the default.** For media that is not encrypted, the host's main button shares the tab through LiveKit. Guests never need to open the site.
 - **Detection only suggests.** A direct link is offered as an extra choice after it passes a check, and the host confirms it. Nothing is published automatically.
-- **The check runs in a browser context without cookies, headers or referrer**, not in the Worker. This avoids server side request forgery and tests what a guest's browser would really get.
-- **A link that may carry access is never shared, probed or logged.** Any query string, fragment, user info or opaque path segment counts. Such media uses capture.
+- **The check runs in a browser context without cookies, headers or referrer**, not in the Worker. This avoids server side request forgery and applies the browser's CORS rules. It refuses redirects, and checks every URL inside an HLS or DASH manifest by the same rules as the link itself. It still uses the host's IP address, so a link tied to that address can pass and then fail for guests, who are told so.
+- **A link that may carry access is never shared, probed or logged.** Any query string, fragment or user info counts, and so does any path part that does not look like an ordinary name. Such media uses capture.
+- **Private hosts are refused:** IP addresses, custom ports, local names, and public names that carry an address (such as `plex.direct` or `nip.io`).
 - **Encrypted media goes to co-browsing**, where each viewer uses their own login. Capture protection is never worked around.
 - **Problems with a running share are named:** a black picture, missing tab audio, or a window or screen share without audio.
 - **Playback stays server authoritative** (ADR 0003). Only a playback rate control is added.
@@ -27,5 +28,6 @@ Hosts want to share video from sites the extension does not know, without pastin
 ## Consequences
 
 - Capture quality depends on the host's upload speed, and LiveKit minutes are used more often (see ADR 0006).
-- Some harmless links with a query string are not offered for direct playback.
+- Some harmless links, such as those with a query string or an id in the path, are not offered for direct playback.
+- The link check reads only the text of the link. It cannot recognize a short token that looks like a word, or see that a public name resolves to a private address. The host's confirmation is the last step, and the server and the guest's player must repeat the check.
 - Users see a broad permission warning, and store review will be stricter.

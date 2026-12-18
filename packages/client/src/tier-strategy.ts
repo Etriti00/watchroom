@@ -19,17 +19,47 @@ const FORMATS: Record<string, DirectFormat> = {
   mpd: 'dash',
 }
 
+/** Names that resolve to the viewer's own machine or network, or to an address in the name. */
+const PRIVATE_NAME =
+  /(?:^|\.)(?:localhost|local|localdomain|internal|intranet|private|corp|lan|home|arpa|fritz\.box|ts\.net|plex\.direct|nip\.io|sslip\.io|xip\.io|localtest\.me|lvh\.me)$/
+
+/** A name check only: it cannot see where DNS points, so the player must not rely on it alone. */
 function isPrivateHost(host: string): boolean {
   // Public media is served by name. Refusing every IP literal also covers private ranges.
-  if (host.startsWith('[') || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return true
+  if (host.startsWith('[')) return true
   const name = host.replace(/\.$/, '')
-  return !name.includes('.') || /\.(localhost|local|internal|lan|home|arpa)$/.test(name)
+  if (/(?:^|[.-])\d{1,3}(?:[.-]\d{1,3}){3}(?:[.-]|$)/.test(name)) return true
+  return !name.includes('.') || PRIVATE_NAME.test(name)
+}
+
+/**
+ * Whether a path part could be a signature or token rather than a name. It must look like an
+ * ordinary name to pass: unknown shapes are refused, because only a false pass leaks access.
+ */
+function mayCarryAccess(segment: string, isFile: boolean): boolean {
+  let s: string
+  try {
+    s = decodeURIComponent(segment)
+  } catch {
+    return true
+  }
+  if (!(isFile ? /^[A-Za-z0-9._ -]{1,100}$/ : /^[A-Za-z0-9_ -]{0,32}$/).test(s)) return true
+  if (/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i.test(s)) return true
+  return s
+    .split(/[._ -]/)
+    .some(
+      (w) =>
+        w.length >= 24 ||
+        /^\d{10,}$/.test(w) ||
+        (/\d/.test(w) && /[a-z]/i.test(w) && w.length >= 16) ||
+        (/\d/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w)),
+    )
 }
 
 /**
  * Whether a detected URL is safe to show to other people. Any query string or fragment is refused,
  * not just known token names: signing parameters vary by CDN, and a missed one would leak the
- * host's access. Long opaque path segments are refused too, since some CDNs sign in the path.
+ * host's access. Path parts that do not look like names are refused too: some CDNs sign in the path.
  * A refused URL is never worth logging or sending; only the reason is.
  */
 export function checkDirectUrl(raw: string | null): DirectCheck {
@@ -42,9 +72,10 @@ export function checkDirectUrl(raw: string | null): DirectCheck {
   }
   if (u.protocol === 'blob:' || u.protocol === 'data:') return { ok: false, reason: 'no_url' }
   if (u.protocol !== 'https:') return { ok: false, reason: 'not_https' }
-  if (isPrivateHost(u.hostname)) return { ok: false, reason: 'private_host' }
+  // A custom port usually means a home server.
+  if (u.port || isPrivateHost(u.hostname)) return { ok: false, reason: 'private_host' }
   const segments = u.pathname.split('/')
-  const signedPath = segments.some((s) => /[=~;]/.test(s) || /^[A-Za-z0-9_-]{40,}$/.test(s))
+  const signedPath = segments.some((s, i) => mayCarryAccess(s, i === segments.length - 1))
   if (u.username || u.password || u.search || u.hash || signedPath)
     return { ok: false, reason: 'credentials_in_url' }
   const ext = segments
@@ -74,7 +105,12 @@ export interface TierPlan {
   directBlocked: DirectBlock | null
 }
 
-/** `probe` must load the URL without the host's cookies, headers or referrer. */
+/**
+ * `probe` must load the URL without the host's cookies, headers or referrer, and must fail on any
+ * redirect. For HLS and DASH it must also run every URL in the manifest through `checkDirectUrl`.
+ * It still uses the host's IP address, so a link tied to that address can pass and then fail for
+ * guests: their players must report that.
+ */
 export async function planTier(
   d: Detection,
   probe: (url: string, format: DirectFormat) => Promise<boolean>,
@@ -83,8 +119,12 @@ export async function planTier(
   const check = checkDirectUrl(d.mediaUrl)
   if (!check.ok)
     return { tier: 'capture', reason: 'default', direct: null, directBlocked: check.reason }
-  // A probe that throws (network, CORS) means guests could not play it either.
-  const playable = await probe(check.url, check.format).catch(() => false)
+  let playable = false
+  try {
+    playable = await probe(check.url, check.format)
+  } catch {
+    // Network and CORS errors mean guests could not play it either; capture still works.
+  }
   return playable
     ? {
         tier: 'capture',
