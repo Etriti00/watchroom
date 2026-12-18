@@ -136,6 +136,90 @@ test.describe('WebSocket', () => {
     guest.close()
   })
 
+  test('a rate change from the host reaches the second member with the new rate', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
+    await guest.next('state', (s) => s.cause === 'load')
+    host.send({ t: 'ctl', id: 'p', a: 'play', br: 1 })
+    await guest.next('state', (s) => s.state.playing)
+    const before = await host.next('state', (s) => s.ack === 'p')
+    host.send({ t: 'ctl', id: 'r', a: 'rate', r: 1.5, br: before.state.revision })
+    const updated = await guest.next('state', (s) => s.ack === 'r')
+    expect(updated.state.rate).toBe(1.5)
+    expect(updated.state.revision).toBe(before.state.revision + 1)
+    expect(updated.state.serverTimeAtPosition).toBeGreaterThanOrEqual(
+      before.state.serverTimeAtPosition,
+    )
+    // Position is continuous: it matches the previous position advanced at the old rate to the
+    // new server time, within 2 ms.
+    const expected =
+      before.state.position +
+      (updated.state.serverTimeAtPosition - before.state.serverTimeAtPosition) * before.state.rate
+    expect(Math.abs(updated.state.position - expected)).toBeLessThanOrEqual(2)
+    host.close()
+    guest.close()
+  })
+
+  test('a rate change while waiting for a bufferer keeps the wait and resumes at the new rate', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    const gw = await guest.hello('Guest')
+    host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
+    await guest.next('state', (s) => s.cause === 'load')
+    host.send({ t: 'ctl', id: 'p', a: 'play', br: 1 })
+    await guest.next('state', (s) => s.state.playing)
+    guest.send({ t: 'status', s: 'buffering', sync: 'behind' })
+    const wait = await host.next('state', (s) => s.cause === 'auto_wait', 8000)
+    expect(wait.state.playing).toBe(false)
+    expect(wait.state.waitingFor).toEqual([gw.memberId])
+    // Changing the rate while waiting must not end the wait.
+    host.send({ t: 'ctl', id: 'r', a: 'rate', r: 1.5, br: wait.state.revision })
+    await host.next('state', (s) => s.ack === 'r')
+    // Still waiting for the guest: no resume yet.
+    await expect(host.next('state', (s) => s.cause === 'auto_resume', 2500)).rejects.toThrow(
+      /timeout/,
+    )
+    // Once the player reports ready, the room resumes by itself at the new rate.
+    guest.send({ t: 'status', s: 'ready', sync: 'in_sync' })
+    const resume = await host.next('state', (s) => s.cause === 'auto_resume', 5000)
+    expect(resume.state.playing).toBe(true)
+    expect(resume.state.rate).toBe(1.5)
+    host.close()
+    guest.close()
+  })
+
+  for (const source of [
+    { kind: 'tab' },
+    { kind: 'site', site: 'netflix', url: 'https://www.netflix.com/watch/1' },
+  ]) {
+    test(`a rate change is refused for a ${source.kind} source`, async () => {
+      const { host } = await hostedRoom()
+      const mediaId = source.kind === 'tab' ? 'livekit:tab' : 'netflix:1'
+      host.send({ t: 'ctl', id: 'l', a: 'load', m: { mediaId, source }, br: 0 })
+      await host.next('state', (s) => s.cause === 'load')
+      host.send({ t: 'ctl', id: 'r', a: 'rate', r: 1.5, br: 1 })
+      expect(await host.next('error')).toMatchObject({ code: 'bad_message', ref: 'r' })
+      host.close()
+    })
+  }
+
+  test('a member who may not control playback is refused a rate change', async () => {
+    const { roomId, host } = await hostedRoom()
+    const guest = new TestClient(roomId)
+    await guest.hello('Guest')
+    host.send({ t: 'settings', patch: { controlMode: 'host' } })
+    await guest.next('settings', (s) => s.settings.controlMode === 'host')
+    host.send({ t: 'ctl', id: 'l', a: 'load', m: media, br: 0 })
+    await guest.next('state', (s) => s.cause === 'load')
+    guest.send({ t: 'ctl', id: 'r', a: 'rate', r: 1.5, br: 0 })
+    const err = await guest.next('error')
+    expect(err).toMatchObject({ code: 'forbidden', ref: 'r' })
+    host.close()
+    guest.close()
+  })
+
   test('pausing while paused is an acknowledged no op', async () => {
     const { host } = await hostedRoom()
     host.send({ t: 'ctl', id: 'p', a: 'pause', br: 0 })

@@ -74,11 +74,16 @@ export async function loadLink(page: Page, url = MEDIA_URL): Promise<void> {
  * that takes longer than `timeoutMs`: getting into sync quickly is part of what is tested.
  * Returns the longest wait in ms.
  */
-export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs = 5000) {
+export async function waitUntilSettled(
+  pages: Page[],
+  quietMs = 1500,
+  timeoutMs = 5000,
+  roomRate = 1,
+) {
   const waits = await Promise.all(
     pages.map((p) =>
       p.evaluate(
-        ({ quietMs, timeoutMs }) =>
+        ({ quietMs, timeoutMs, roomRate }) =>
           new Promise<number>((resolve, reject) => {
             const v = document.querySelector<HTMLVideoElement>('[data-testid="room-video"]')!
             const started = performance.now()
@@ -86,7 +91,7 @@ export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs 
             const id = setInterval(() => {
               const now = performance.now()
               // The adapter leaves rates within 0.0005 of the target alone.
-              if (v.paused || Math.abs(v.playbackRate - 1) > 0.0005) calmSince = now
+              if (v.paused || Math.abs(v.playbackRate - roomRate) > 0.0005) calmSince = now
               if (now - calmSince >= quietMs) {
                 clearInterval(id)
                 resolve(now - started)
@@ -96,7 +101,7 @@ export async function waitUntilSettled(pages: Page[], quietMs = 1500, timeoutMs 
               }
             }, 50)
           }),
-        { quietMs, timeoutMs },
+        { quietMs, timeoutMs, roomRate },
       ),
     ),
   )

@@ -122,7 +122,11 @@ export const ChatMessage = z.object({
 })
 export type ChatMessage = z.infer<typeof ChatMessage>
 
-const ControlAction = z.enum(['play', 'pause', 'seek', 'load'])
+/** Shared playback speeds: the steps that every embedded player offers, YouTube included. */
+export const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2] as const
+export type Speed = (typeof SPEEDS)[number]
+
+const ControlAction = z.enum(['play', 'pause', 'seek', 'load', 'rate'])
 
 // ---------------------------------------------------------------- client to server
 export const ClientMessage = z.discriminatedUnion('t', [
@@ -144,6 +148,7 @@ export const ClientMessage = z.discriminatedUnion('t', [
     id: z.string().max(40),
     a: ControlAction,
     p: z.number().finite().min(0).optional(),
+    r: z.literal(SPEEDS).optional(),
     m: z
       .strictObject({
         mediaId: MediaId,

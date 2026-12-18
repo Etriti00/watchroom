@@ -164,6 +164,42 @@ test.describe('watch party', () => {
     },
   )
 
+  // Waits for drift correction to settle, so it runs alone like the other timing tests.
+  test(
+    'the host changes the speed for everyone, and viewers stay in sync',
+    { tag: '@perf' },
+    async ({ browser }) => {
+      const host = await newPerson(browser, 'Alex')
+      const guest = await newPerson(browser, 'Sam')
+      const url = await startParty(host.page, 'Alex')
+      await joinParty(guest.page, url, 'Sam')
+      await loadLink(host.page)
+      await guest.page.getByRole('button', { name: 'Allow' }).click()
+      const videos = [host.page.getByTestId('room-video'), guest.page.getByTestId('room-video')]
+      for (const v of videos) await expect(v).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+      await host.page.getByRole('button', { name: 'Play (Space)' }).click()
+      for (const v of videos) await expect(v).toHaveJSProperty('paused', false)
+
+      await host.page.getByLabel('Playback speed').selectOption('1.5')
+      await expect(guest.page.getByLabel('Playback speed')).toHaveValue('1.5')
+      await expect(guest.page.getByText('Speed is now 1.5×')).toBeVisible()
+      // Drift correction moves each player by up to 0.05 around the shared speed.
+      for (const v of videos) {
+        await expect
+          .poll(() => v.evaluate((el: HTMLVideoElement) => Math.abs(el.playbackRate - 1.5)))
+          .toBeLessThanOrEqual(0.051)
+      }
+      await waitUntilSettled([host.page, guest.page], 1500, 10_000, 1.5)
+      const [a, b] = await Promise.all([
+        sampleVideo(host.page, 25, 120),
+        sampleVideo(guest.page, 25, 120),
+      ])
+      expect(offsetP95(a, b)).toBeLessThan(200)
+      await host.ctx.close()
+      await guest.ctx.close()
+    },
+  )
+
   test('a viewer that drifts is pulled back into sync', async ({ browser }) => {
     const host = await newPerson(browser, 'Alex')
     const guest = await newPerson(browser, 'Sam')
@@ -373,6 +409,14 @@ test('on a phone, the host can reach People and remove someone while a video is 
   await joinParty(guest.page, url, 'Sam')
   await loadLink(host.page)
   await expect(host.page.getByRole('button', { name: 'Play (Space)' })).toBeVisible()
+  // On a small phone, every control stays on screen, fullscreen (the last one) included.
+  await host.page.setViewportSize({ width: 360, height: 740 })
+  await expect(host.page.getByLabel('Playback speed')).toBeInViewport({ ratio: 1 })
+  await expect(host.page.getByRole('button', { name: 'Fullscreen (F)' })).toBeInViewport({
+    ratio: 1,
+  })
+  expect(await host.page.evaluate(() => document.documentElement.scrollWidth)).toBe(360)
+  await host.page.setViewportSize({ width: 390, height: 844 })
   // A real click, so it fails if anything covers the tab.
   await host.page.getByRole('tab', { name: /People/ }).click({ timeout: 5000 })
   await host.page.getByRole('button', { name: 'Remove: Sam' }).click({ timeout: 5000 })
