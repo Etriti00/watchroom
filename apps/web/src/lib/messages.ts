@@ -86,6 +86,7 @@ export const m = {
   fullscreen: 'Fullscreen (F)',
   volume: 'Volume',
   speed: 'Playback speed',
+  speedChanged: (rate: number) => `Speed is now ${rate}×`,
   shortcuts: 'Keyboard shortcuts',
   status: {
     in_sync: 'In sync',

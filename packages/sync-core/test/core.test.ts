@@ -487,3 +487,15 @@ describe('DriftController and the rate start loss (issue #2)', () => {
     expect(d.rateStartLoss).toBeCloseTo(25, 0)
   })
 })
+
+describe('DriftController at another room speed', () => {
+  it.each([
+    [1, 5300],
+    [2, 5600],
+  ])('at %dx a hard seek aims ahead by the media that plays while it lands', (base, toMs) => {
+    const d = new DriftController('continuous')
+    d.setBase(base)
+    d.noteSeekLatency(300)
+    expect(d.step(1000, 5000, 10_000)).toEqual({ kind: 'seek', toMs })
+  })
+})

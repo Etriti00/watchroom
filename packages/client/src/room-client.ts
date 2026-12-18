@@ -8,6 +8,7 @@ import {
   type ClientMessageInput,
   type Member,
   type PlaybackState,
+  type Speed,
   type PlayerStatus,
   type Reaction,
   type ServerMessage,
@@ -403,7 +404,7 @@ export class RoomClient {
   }
 
   /** Change the shared playback speed. */
-  setRate(r: number): void {
+  setRate(r: Speed): void {
     this.send({ t: 'ctl', id: cid(), a: 'rate', r, br: this.snap.playback.revision })
   }
 

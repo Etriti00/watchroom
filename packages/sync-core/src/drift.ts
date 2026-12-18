@@ -100,7 +100,7 @@ export class DriftController {
     return this.rate
   }
 
-  /** Measured time a seek takes to land, to aim slightly ahead. */
+  /** Measured wall clock time a seek takes to land, to aim slightly ahead. */
   noteSeekLatency(ms: number): void {
     this.seekLatency = this.seekLatency === 0 ? ms : 0.7 * this.seekLatency + 0.3 * ms
   }
@@ -200,7 +200,7 @@ export class DriftController {
     this.rate = 1
     this.pendingStart = null
     this.window = []
-    return { kind: 'seek', toMs: Math.max(0, expectedMs + this.seekLatency) }
+    return { kind: 'seek', toMs: Math.max(0, expectedMs + this.seekLatency * this.base) }
   }
 }
 

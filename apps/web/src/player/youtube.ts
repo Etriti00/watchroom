@@ -134,7 +134,7 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.player?.seekTo(ms / 1000, true)
   }
 
-  /** Only ever the room's speed, a step YouTube offers: drift is corrected with seeks here. */
+  /** Only ever a shared speed (SPEEDS), which YouTube offers: drift is corrected with seeks here. */
   setRate(rate: number): void {
     this.player?.setPlaybackRate(rate)
   }

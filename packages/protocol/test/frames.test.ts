@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseClientFrame, parseServerFrame } from '../src/index.js'
+import { parseClientFrame, parseServerFrame, SPEEDS } from '../src/index.js'
 
 const error = (code: string) =>
   JSON.stringify({ t: 'error', code, msg: 'Hello timeout.', ref: 'hello' })
@@ -24,8 +24,8 @@ describe('parseServerFrame', () => {
 describe('parseClientFrame ctl rate', () => {
   const ctl = (r: unknown) => JSON.stringify({ t: 'ctl', id: 'c1', a: 'rate', r, br: 0 })
 
-  it('accepts r at the boundaries and in between', () => {
-    for (const r of [0.25, 1.5, 2]) {
+  it('accepts every shared speed', () => {
+    for (const r of SPEEDS) {
       const parsed = parseClientFrame(ctl(r))
       expect(parsed).not.toBeNull()
       expect(parsed?.t).toBe('ctl')
@@ -33,8 +33,8 @@ describe('parseClientFrame ctl rate', () => {
     }
   })
 
-  it('rejects r outside the range and non numbers', () => {
-    for (const r of [0.2, 2.1, NaN, 'fast']) {
+  it('rejects any other speed and non numbers', () => {
+    for (const r of [0.25, 1.1, 2.1, NaN, 'fast']) {
       expect(parseClientFrame(ctl(r))).toBeNull()
     }
   })
