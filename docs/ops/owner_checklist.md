@@ -37,7 +37,7 @@ The repository is private on the free plan. GitHub refuses branch protection, re
 
 1. **Account and plan.** Choose the plan (parent design open question 3). Check that Workers Analytics Engine is listed under Workers & Pages for that plan.
 2. **Login.** `pnpm --filter @watchroom/room exec wrangler login`. Verify: `pnpm --filter @watchroom/room exec wrangler whoami` names your account.
-3. **Deploy token** (for the staging deploy workflow, plan item 5b, when it is built): My Profile, API Tokens, Create token, template "Edit Cloudflare Workers", limited to this account. Create it in the **staging** account only (Staging, below): the template covers every Worker in its account and cannot be limited to one Worker, so production stays in another account. Store it as the repository secret `CLOUDFLARE_API_TOKEN` (GitHub Free has no environment secrets for a private repository, ADR 0018), never in the repository. Verify: `CLOUDFLARE_API_TOKEN=<token> pnpm --filter @watchroom/room exec wrangler whoami` names the account. Then rotate it on a schedule, and at once if it may have leaked (runbook, Deploy token leaked).
+3. **Deploy token** (for the staging deploy workflow, plan item 5b, when it is built): My Profile, API Tokens, Create token, template "Edit Cloudflare Workers", limited to this account. Create it in the **staging** account only (Staging, below): the template covers every Worker in its account and cannot be limited to one Worker, so production stays in another account. Store it as the repository secret `CLOUDFLARE_API_TOKEN` (GitHub Free has no environment secrets for a private repository, ADR 0018), never in the repository. Verify without writing the token to shell history: `read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN` (paste, then Enter), `pnpm --filter @watchroom/room exec wrangler whoami` names the staging account, then `unset CLOUDFLARE_API_TOKEN`. Then rotate it on a schedule, and at once if it may have leaked (runbook, Deploy token leaked).
 4. **Worker secrets.** Each command prompts for the value, or reads it from a pipe as in GitHub step 4:
    * `LOG_SALT`: `openssl rand -base64 32`.
    * `CREATE_CODE`: `openssl rand -base64 24`. Share it only with people allowed to create parties.
@@ -91,7 +91,7 @@ Staging rollback is the runbook's Rollback with `--env staging`. To pause stagin
 
 ## LiveKit
 
-1. Create a project in the LiveKit Cloud dashboard. Copy its URL, API key and secret into the Worker secrets (Cloudflare step 4).
+1. Create a project in the LiveKit Cloud dashboard for production only; never reuse the `watchroom-staging` project (Staging, step 3): a LiveKit key controls every call in its project (ADR 0018). Copy its URL, API key and secret into the Worker secrets (Cloudflare step 4).
 2. Settings, Usage or Billing: add an alert at 80 percent of monthly minutes. Verify: the alert is listed with its threshold. Where the dashboard offers a test notification, send one.
 3. Verify the project: two people in a party can start voice, and the dashboard shows the session.
 
