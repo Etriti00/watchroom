@@ -215,6 +215,16 @@ describe('MediaRequestLog.clearTab', () => {
   })
 })
 
+describe('MediaRequestLog.clear', () => {
+  it('removes the links of every tab', () => {
+    const log = new MediaRequestLog()
+    log.record(1, 0, 'https://example.com/a.mp4', 100)
+    log.record(2, 0, 'https://example.com/b.mp4', 200)
+    log.clear()
+    expect([...log.links(1), ...log.links(2)]).toEqual([])
+  })
+})
+
 describe('MediaRequestLog.clearFrame', () => {
   it('removes only the links of that frame', () => {
     const log = new MediaRequestLog()

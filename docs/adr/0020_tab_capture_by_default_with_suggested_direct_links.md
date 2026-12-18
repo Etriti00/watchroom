@@ -16,7 +16,7 @@ Hosts want to share video from sites the extension does not know, without pastin
 - **Encrypted media goes to co-browsing**, where each viewer uses their own login. Capture protection is never worked around.
 - **Problems with a running share are named:** a black picture, missing tab audio, or a window or screen share without audio.
 - **Playback stays server authoritative** (ADR 0003). Only a playback rate control is added.
-- **The extension will request access to all sites and read only `webRequest`** so it can detect media anywhere, including inside iframes. It never reads request headers, response headers or cookies, and never changes a request. URLs it sees stay on the host's device unless the host confirms one. This permission change ships in its own pull request with the release policy update.
+- **The extension will request access to all sites and read only `webRequest`** so it can detect media anywhere, including inside iframes. It never reads request headers, response headers or cookies, and never changes a request. URLs it sees stay on the host's device unless the host confirms one. The detector runs only while the Watchroom tab that joined a party is open. Without one, no request listener is registered and the page scripts wait for a message and read nothing. The release check allows exactly these permissions, and only the detector script on all sites.
 
 ## Alternatives considered
 

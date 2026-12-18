@@ -85,7 +85,7 @@ function checkExtension(dir: string): string[] {
       appOrigins,
       packageVersion: pkg.version,
       mainWorldScript: 'content-scripts/netflix-main.js',
-      allFramesScripts: [],
+      detectorScript: 'content-scripts/detect.js',
       release,
     }).map((e) => `manifest: ${e}`),
   )

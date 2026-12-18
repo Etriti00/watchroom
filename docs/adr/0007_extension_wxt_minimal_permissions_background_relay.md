@@ -10,7 +10,7 @@ The extension controls a video element on third party streaming sites. Complaint
 
 **Framework:** WXT (MV3) producing Chrome, Edge and Firefox builds from one codebase.
 
-**Permissions:**
+**Permissions** (widened by ADR 0020 for the video detector: all sites and read only `webRequest`):
 * `host_permissions` and content script `matches` only for the supported streaming domains and our app origin. No `<all_urls>`, no `cookies`, no `webRequest`, no `tabs` permission (host permission grants URL and title access on matched hosts only).
 * `storage` (and `storage.session` for the active room binding). `activeTab` plus `scripting` for the generic HTML5 fallback, and `optional_host_permissions` requested per origin at a user click ("Enable Watchroom on this site"). Never a blanket grant.
 * `externally_connectable.matches` restricted to our app origin (Chromium). Firefox does not support web page to extension messaging through this key (per MDN, to be re checked), so on Firefox a content script injected only on our app origin bridges with `window.postMessage`, behind the same `ExtensionBridge` interface. Every message is validated with the protocol Zod schemas and sender checked (`sender.origin`, `sender.id`).

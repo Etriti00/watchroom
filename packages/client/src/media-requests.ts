@@ -75,6 +75,11 @@ export class MediaRequestLog {
     ]
   }
 
+  /** Removes the links of every tab. */
+  clear(): void {
+    this.#tabs.clear()
+  }
+
   /** Removes every link of that tab. */
   clearTab(tabId: number): void {
     this.#tabs.delete(tabId)

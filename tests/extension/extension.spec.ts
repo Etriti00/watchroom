@@ -19,7 +19,7 @@ async function samples(page: Page) {
 }
 
 test.describe('extension', () => {
-  test('the manifest asks for the minimum permissions', async () => {
+  test('the manifest asks for exactly the agreed permissions', async () => {
     const ctx = await launchWithExtension()
     let [sw] = ctx.serviceWorkers()
     sw ??= await ctx.waitForEvent('serviceworker')
@@ -32,8 +32,8 @@ test.describe('extension', () => {
         }
       ).chrome.runtime.getManifest(),
     )
-    expect(manifest.permissions).toEqual(['storage'])
-    expect(manifest.host_permissions ?? []).toEqual([])
+    expect([...(manifest.permissions ?? [])].sort()).toEqual(['storage', 'webRequest'])
+    expect(manifest.host_permissions).toEqual(['http://*/*', 'https://*/*'])
     expect(JSON.stringify(manifest)).not.toContain('<all_urls>')
     await ctx.close()
   })

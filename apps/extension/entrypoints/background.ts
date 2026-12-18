@@ -1,4 +1,5 @@
 import { BridgeToExtension, type BridgeFromExtension } from '@watchroom/protocol'
+import { MediaDetector } from '../src/media-detector'
 import { APP_ORIGINS, Binding, PortFrame, RuntimeRequest, wsUrlAllowed } from '../src/shared'
 import { urlForMediaId } from '../src/sites'
 
@@ -47,12 +48,30 @@ async function handleBridge(
 }
 
 export default defineBackground(() => {
+  const detector = new MediaDetector()
+  // A restarted worker starts empty, so it asks every tab to report again.
+  const ready = detector
+    .resume()
+    .catch((err: unknown) => console.error('[watchroom] detector start failed', err))
+
   browser.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     const req = RuntimeRequest.safeParse(raw)
     if (!req.success || sender.id !== browser.runtime.id) return false
     const r = req.data
     const run = async () => {
-      if (r.kind === 'bridge') return handleBridge(r.payload, senderOrigin(sender))
+      if (r.kind === 'bridge') {
+        const reply = await handleBridge(r.payload, senderOrigin(sender))
+        if (reply?.type === 'ext.bound' && sender.tab?.id !== undefined)
+          await detector.setPartyTab(sender.tab.id)
+        return reply
+      }
+      if (r.kind === 'inParty') return (await detector.partyTab()) !== null
+      if (r.kind === 'mediaReport') {
+        await ready
+        if (sender.tab?.id !== undefined && sender.frameId !== undefined)
+          detector.report(sender.tab.id, sender.frameId, r)
+        return null
+      }
       if (r.kind === 'getBinding') return getBinding()
       if (r.kind === 'openTitle') {
         const target = urlForMediaId(r.mediaId)

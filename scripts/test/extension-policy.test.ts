@@ -17,14 +17,15 @@ const ctx: ManifestContext = {
   appOrigins: ['https://watchroom.example'],
   packageVersion: '0.1.0',
   mainWorldScript: 'content-scripts/netflix-main.js',
-  allFramesScripts: [],
+  detectorScript: 'content-scripts/detect.js',
 }
 
 function good(): Manifest {
   return {
     version: '0.1.0',
     minimum_chrome_version: '116',
-    permissions: ['storage'],
+    permissions: ['storage', 'webRequest'],
+    host_permissions: ['http://*/*', 'https://*/*'],
     content_scripts: [
       { matches: ['https://watchroom.example/*'], js: ['content-scripts/bridge.js'] },
       {
@@ -35,6 +36,11 @@ function good(): Manifest {
       {
         matches: ['https://www.netflix.com/*', 'https://www.youtube.com/*'],
         js: ['content-scripts/player.js'],
+      },
+      {
+        matches: ['http://*/*', 'https://*/*'],
+        js: ['content-scripts/detect.js'],
+        all_frames: true,
       },
     ],
     browser_specific_settings: {
@@ -47,6 +53,7 @@ function good(): Manifest {
 }
 
 const player = (m: Manifest) => m.content_scripts![2]!
+const detector = (m: Manifest) => m.content_scripts![3]!
 
 describe('checkManifest', () => {
   it('accepts the current shape', () => {
@@ -55,7 +62,24 @@ describe('checkManifest', () => {
 
   it.each<[string, (m: Manifest) => void, RegExp]>([
     ['cookies permission', (m) => m.permissions!.push('cookies'), /permissions must be exactly/],
-    ['host permissions', (m) => (m.host_permissions = ['<all_urls>']), /host_permissions/],
+    [
+      'blocking webRequest',
+      (m) => m.permissions!.push('webRequestBlocking'),
+      /permissions must be/,
+    ],
+    ['tabs permission', (m) => m.permissions!.push('tabs'), /permissions must be exactly/],
+    ['wider hosts', (m) => (m.host_permissions = ['<all_urls>']), /host_permissions must be/],
+    ['file access', (m) => m.host_permissions!.push('file:///*'), /host_permissions must be/],
+    ['missing hosts', (m) => delete m.host_permissions, /host_permissions must be/],
+    ['detector on all urls', (m) => (detector(m).matches = ['<all_urls>']), /must match exactly/],
+    ['detector in the MAIN world', (m) => (detector(m).world = 'MAIN'), /MAIN world/],
+    ['detector in about:blank', (m) => (detector(m).match_about_blank = true), /about_blank/],
+    [
+      'another script next to the detector',
+      (m) => detector(m).js!.push('content-scripts/player.js'),
+      /must be https/,
+    ],
+    ['all pages for another script', (m) => player(m).matches!.push('https://*/*'), /not a supp/],
     ['optional host permissions', (m) => (m.optional_host_permissions = []), /optional_host/],
     ['optional permissions', (m) => (m.optional_permissions = ['tabs']), /optional_permissions/],
     ['externally connectable', (m) => (m.externally_connectable = {}), /externally_connectable/],

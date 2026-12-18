@@ -2,7 +2,7 @@
  * Merges the media reports of every frame in one tab and picks the main video. Pure logic: no
  * browser APIs, no I/O.
  */
-import { pickMain, type MediaCandidate } from './media-heuristics'
+import { pickMain, type MediaCandidate } from './media-heuristics.js'
 
 export interface FrameReport {
   frameId: number

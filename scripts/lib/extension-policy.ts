@@ -17,7 +17,7 @@ export interface Manifest {
   action?: { default_title?: string; default_icon?: Record<string, string> }
   minimum_chrome_version?: string
   permissions?: string[]
-  host_permissions?: unknown
+  host_permissions?: string[]
   optional_host_permissions?: unknown
   optional_permissions?: unknown
   externally_connectable?: unknown
@@ -33,6 +33,13 @@ export interface Manifest {
     }
   }
 }
+
+/**
+ * Every web page, for the video detector (ADR 0020). Nothing wider: no file:, ftp: or <all_urls>.
+ * Plain webRequest only observes; webRequestBlocking, cookies and tabs stay out.
+ */
+export const ALL_PAGES: readonly string[] = ['http://*/*', 'https://*/*']
+export const EXTENSION_PERMISSIONS: readonly string[] = ['storage', 'webRequest']
 
 /** The gecko id the config falls back to; a release must replace it (hardening 17m). */
 export const PLACEHOLDER_GECKO_ID = 'watchroom@watchroom.example'
@@ -115,8 +122,8 @@ export interface ManifestContext {
   packageVersion: string
   /** The only script allowed to run in the page's MAIN world (Netflix's player API). */
   mainWorldScript: string
-  /** Scripts allowed to use all_frames or match_about_blank. Empty today. */
-  allFramesScripts: string[]
+  /** The only script allowed on every page and in every frame: the video detector. */
+  detectorScript: string
   /** A release build: the gecko id must be the real one, not the placeholder. */
   release?: boolean
 }
@@ -126,10 +133,15 @@ export const MIN_CHROME_VERSION = 116
 export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   const errors: string[] = []
   const perms = m.permissions ?? []
-  if (perms.length !== 1 || perms[0] !== 'storage')
-    errors.push(`permissions must be exactly ["storage"], got ${JSON.stringify(perms)}`)
+  if (!sameSet(perms, EXTENSION_PERMISSIONS))
+    errors.push(
+      `permissions must be exactly ${JSON.stringify(EXTENSION_PERMISSIONS)}, got ${JSON.stringify(perms)}`,
+    )
+  if (!sameSet(m.host_permissions ?? [], ALL_PAGES))
+    errors.push(
+      `host_permissions must be exactly ${JSON.stringify(ALL_PAGES)}, got ${JSON.stringify(m.host_permissions ?? [])}`,
+    )
   for (const key of [
-    'host_permissions',
     'optional_host_permissions',
     'optional_permissions',
     'externally_connectable',
@@ -160,6 +172,13 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
     const name = (cs.js ?? []).join(',') || '(no js)'
     const matches = cs.matches ?? []
     if (!matches.length) errors.push(`content script ${name} has no matches`)
+    if ((cs.js ?? []).length === 1 && cs.js?.[0] === ctx.detectorScript) {
+      if (!sameSet(matches, ALL_PAGES))
+        errors.push(`content script ${name} must match exactly ${JSON.stringify(ALL_PAGES)}`)
+      if (cs.world === 'MAIN') errors.push(`content script ${name} may not run in the MAIN world`)
+      if (cs.match_about_blank) errors.push(`content script ${name} may not use match_about_blank`)
+      continue
+    }
     for (const match of matches) {
       if (!match.startsWith('https://'))
         errors.push(`content script ${name} match ${match} must be https`)
@@ -172,13 +191,8 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
       if (matches.some((x) => appMatches.includes(x)))
         errors.push(`content script ${name} runs in the MAIN world on the app origin`)
     }
-    // An entry without scripts (CSS only) is never on the list, so it cannot use these flags.
-    const js = cs.js ?? []
-    const framesAllowed = js.length > 0 && js.every((f) => ctx.allFramesScripts.includes(f))
-    if (cs.all_frames && !framesAllowed)
-      errors.push(`content script ${name} may not use all_frames`)
-    if (cs.match_about_blank && !framesAllowed)
-      errors.push(`content script ${name} may not use match_about_blank`)
+    if (cs.all_frames) errors.push(`content script ${name} may not use all_frames`)
+    if (cs.match_about_blank) errors.push(`content script ${name} may not use match_about_blank`)
   }
 
   const chrome = Number(m.minimum_chrome_version)
@@ -208,6 +222,11 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
       errors.push('gecko id is the placeholder; set WXT_GECKO_ID for a release build')
   }
   return errors
+}
+
+/** Same entries in any order. Sorted comparison, so a duplicate counts as a difference. */
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0'])
