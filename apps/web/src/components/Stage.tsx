@@ -216,6 +216,7 @@ function YouTubePlayer(p: StageProps & { source: Extract<MediaSource, { kind: 'y
 function TabView(p: StageProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
+  const [idle, setIdle] = useState(false)
   useEffect(() => {
     p.client.status('ready', 'in_sync', 0, Math.round(p.client.clock.rtt))
   }, [p.client])
@@ -240,6 +241,25 @@ function TabView(p: StageProps) {
     if (audioRef.current) audioRef.current.volume = p.volume
   }, [p.volume, p.screen])
 
+  // Cinema mode: hide cursor and signal idle after 3 s without movement.
+  useEffect(() => {
+    if (p.sharing || !p.screen) return
+    let timer: ReturnType<typeof setTimeout>
+    const reset = () => {
+      setIdle(false)
+      clearTimeout(timer)
+      timer = setTimeout(() => setIdle(true), 3000)
+    }
+    reset()
+    window.addEventListener('pointermove', reset)
+    window.addEventListener('pointerdown', reset)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pointermove', reset)
+      window.removeEventListener('pointerdown', reset)
+    }
+  }, [p.sharing, p.screen])
+
   if (p.sharing) {
     return (
       <Card>
@@ -251,7 +271,7 @@ function TabView(p: StageProps) {
   }
   if (!p.screen) return <Card>{m.connecting}…</Card>
   return (
-    <>
+    <div className={`h-full w-full${idle ? ' cursor-none' : ''}`} data-cinema={idle || undefined}>
       <video
         ref={ref}
         className="h-full w-full object-contain"
@@ -260,7 +280,7 @@ function TabView(p: StageProps) {
         data-testid="tab-video"
       />
       <audio ref={audioRef} autoPlay />
-    </>
+    </div>
   )
 }
 
