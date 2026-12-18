@@ -5,3 +5,18 @@ packages:
 allowBuilds:
   esbuild: true
   workerd: true
+# Supply chain settings (issue #7). pnpm checks the lockfile against all three on every install,
+# --frozen-lockfile in CI included.
+# Versions published less than 7 days ago are refused, matching Dependabot's cooldown so its
+# update PRs pass. Most malicious releases are pulled within days.
+minimumReleaseAge: 10080
+# Subdependencies may not come from git or tarball URLs, only from the registry.
+blockExoticSubdeps: true
+# A version published with weaker trust evidence (such as provenance) than earlier versions of the
+# same package is refused, the pattern of a hijacked maintainer account.
+trustPolicy: no-downgrade
+trustPolicyExclude:
+  # Published 2024-11-13 by its usual maintainer during a stretch of releases without provenance
+  # (6.19.3 to 7.0.0); @types/node 22 pins ~6.21.0, which no version with provenance satisfies.
+  # Exact version only: every other undici-types release is still checked.
+  - undici-types@6.21.0
