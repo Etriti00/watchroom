@@ -17,6 +17,7 @@ import { m } from '../lib/messages'
 import { claims, prefs, tokens } from '../lib/storage'
 import { useToast } from '../lib/toast'
 import { useCall } from '../lib/useCall'
+import { useShareIssues } from '../lib/useShareIssues'
 import { Logo } from '../components/Logo'
 import { Stage, type ActivePlayer } from '../components/Stage'
 import { ControlBar } from '../components/ControlBar'
@@ -212,6 +213,7 @@ function LiveRoom({
   // Duck the movie while someone else is talking.
   const effectiveVolume = call.state.someoneSpeaking ? volume * 0.35 : volume
 
+  const shareIssues = useShareIssues(call.state.shared.picture, call.state.shared.hasAudio)
   const shareTab = useCallback(async () => {
     if (call.state.sharing) {
       await call.shareTab(false)
@@ -331,6 +333,7 @@ function LiveRoom({
                 volume={effectiveVolume}
                 screen={call.state.screen}
                 sharing={call.state.sharing}
+                shareIssues={shareIssues}
                 onShareTab={() => void shareTab()}
                 callReady={call.state.status === 'connected'}
                 extension={extension}

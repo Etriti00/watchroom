@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
 import { joinParty, newPerson, startParty } from '../fixtures/room'
 import { callIdentities, dropPartySocket, lastCallGrant, recordSockets } from '../fixtures/livekit'
 
@@ -115,6 +116,60 @@ test('a host shares a browser tab and the guest watches it live', async ({ brows
   await expect.poll(cursor).toBe('auto')
   await host.ctx.close()
   await guest.ctx.close()
+})
+
+test('the host is told when guests get no sound or a black picture', async ({ browser }) => {
+  const host = await newPerson(browser, 'Alex')
+  // The test browser always picks this very page, so the picker returns a picture we control.
+  await host.page.addInitScript(() => {
+    const test = { color: '#000', sound: false }
+    Object.assign(window, { test })
+    navigator.mediaDevices.getDisplayMedia = () => {
+      const canvas = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 })
+      const g = canvas.getContext('2d')!
+      setInterval(() => {
+        g.fillStyle = test.color
+        g.fillRect(0, 0, 1280, 720)
+      }, 33)
+      const stream = canvas.captureStream(30)
+      if (test.sound)
+        new AudioContext()
+          .createMediaStreamDestination()
+          .stream.getTracks()
+          .forEach((t) => stream.addTrack(t))
+      return Promise.resolve(stream)
+    }
+  })
+  const set = (next: { color?: string; sound?: boolean }) =>
+    host.page.evaluate((n) => {
+      Object.assign((window as unknown as { test: object }).test, n)
+    }, next)
+  await startParty(host.page, 'Alex')
+  const share = host.page.getByRole('button', { name: /Share a browser tab/ }).first()
+  const stop = host.page.getByRole('button', { name: 'Stop sharing', exact: true })
+  const black = host.page.getByText('The shared picture is black')
+  const silent = host.page.getByText('Your friends hear no sound')
+  await expect(share).toBeEnabled({ timeout: 15_000 })
+  await share.click()
+  await expect(silent).toBeVisible({ timeout: 15_000 })
+  await expect(black).toBeVisible({ timeout: 10_000 })
+  await expect(host.page.getByRole('button', { name: 'Use the extension' })).toBeVisible()
+  const { violations } = await new AxeBuilder({ page: host.page }).include('main').analyze()
+  expect(violations).toEqual([])
+
+  // A picture returns.
+  await set({ color: '#3a7' })
+  await expect(black).toBeHidden({ timeout: 10_000 })
+  await expect(silent).toBeVisible()
+
+  // Shared again, with sound.
+  await set({ sound: true })
+  await stop.click()
+  await expect(stop).toBeHidden()
+  await share.click()
+  await expect(host.page.getByRole('heading', { name: 'You are sharing a tab' })).toBeVisible()
+  await expect(silent).toBeHidden()
+  await host.ctx.close()
 })
 
 test('after someone is removed, everyone else stays in the call with their camera on', async ({

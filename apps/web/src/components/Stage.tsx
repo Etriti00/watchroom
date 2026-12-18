@@ -1,12 +1,26 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ExternalLink, Link2, MonitorUp, Puzzle, Sparkles, Users } from 'lucide-react'
+import {
+  AlertTriangle,
+  ExternalLink,
+  Link2,
+  MonitorUp,
+  Puzzle,
+  Sparkles,
+  Users,
+} from 'lucide-react'
 import {
   classifyUrl,
   type MediaSource,
   type PlaybackState,
   type Reaction,
 } from '@watchroom/protocol'
-import { Html5Adapter, bindPlayer, mediaIdForUrl, type RoomClient } from '@watchroom/client'
+import {
+  Html5Adapter,
+  bindPlayer,
+  mediaIdForUrl,
+  type CaptureIssue,
+  type RoomClient,
+} from '@watchroom/client'
 import type { PlayerAdapter } from '@watchroom/sync-core'
 import type { VideoTrack, RemoteTrack } from 'livekit-client'
 import { m, REACTION_EMOJI } from '../lib/messages'
@@ -30,6 +44,7 @@ interface StageProps {
   volume: number
   screen: { identity: string; video: VideoTrack; audio: RemoteTrack | null } | null
   sharing: boolean
+  shareIssues: CaptureIssue[]
   onShareTab: () => void
   callReady: boolean
   extension: string | null
@@ -216,6 +231,7 @@ function YouTubePlayer(p: StageProps & { source: Extract<MediaSource, { kind: 'y
 function TabView(p: StageProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
+  const toast = useToast()
   const [idle, setIdle] = useState(false)
   useEffect(() => {
     p.client.status('ready', 'in_sync', 0, Math.round(p.client.clock.rtt))
@@ -263,11 +279,44 @@ function TabView(p: StageProps) {
   }, [watching])
 
   if (p.sharing) {
+    // One at a time: without a picture, sound does not matter yet.
+    const issue = p.shareIssues[0]
     return (
       <Card>
         <MonitorUp className="mx-auto size-8 text-accent" aria-hidden />
         <h2 className="mt-3 text-xl font-semibold">{m.sharing}</h2>
         <p className="mt-2 text-fg-muted">{m.headphones}</p>
+        <div role="status">
+          {issue && (
+            <div className="mt-4 flex gap-3 rounded-control border border-warning p-4 text-left">
+              <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden />
+              <div>
+                <p className="font-semibold">{m.shareIssue[issue].title}</p>
+                <p className="mt-1 text-sm text-fg-muted">{m.shareIssue[issue].help}</p>
+              </div>
+            </div>
+          )}
+        </div>
+        {issue && (
+          <div className="mt-4 flex flex-wrap justify-center gap-3">
+            {issue === 'black_picture' && (
+              <button
+                onClick={() =>
+                  p.extension ? p.onUseExtension() : toast(m.extensionMissing, 'info')
+                }
+                className="h-11 rounded-control px-5 font-semibold text-accent-fg brand-gradient"
+              >
+                {m.useExtension}
+              </button>
+            )}
+            <button
+              onClick={p.onShareTab}
+              className="h-11 rounded-control border border-line px-5 font-semibold hover:border-accent"
+            >
+              {m.stopSharing}
+            </button>
+          </div>
+        )}
       </Card>
     )
   }

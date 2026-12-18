@@ -101,6 +101,22 @@ export const m = {
   linkError: 'This link does not allow other sites to play it. Try sharing a tab instead.',
   newHost: (name: string) => `${name} is now the host`,
   sharing: 'You are sharing a tab',
+  stopSharing: 'Stop sharing',
+  useExtension: 'Use the extension',
+  shareIssue: {
+    black_picture: {
+      title: 'The shared picture is black',
+      help: 'Protected sites like Netflix always share as black. Use the extension instead: everyone plays the title on their own account, in sync.',
+    },
+    no_tab_audio: {
+      title: 'Your friends hear no sound',
+      help: 'Stop sharing, share the tab again, and turn on “Also share tab audio” in the window your browser shows.',
+    },
+    no_audio_for_surface: {
+      title: 'Your friends hear no sound',
+      help: 'Windows and whole screens often share without sound. Stop sharing, then share the browser tab itself.',
+    },
+  },
   headphones: 'Use headphones so the call does not echo the movie.',
   changeSource: 'Change',
   tooFast: 'You are sending messages too fast.',
