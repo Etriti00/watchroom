@@ -10,10 +10,11 @@ The manifest (built by `apps/extension/wxt.config.ts`, checked by `scripts/check
 |---|---|
 | `storage` | Keeps the current party binding (room id, display name, member token, socket address) in `storage.session` so playback survives the browser stopping the service worker. Cleared when the browser closes. |
 | Content script on the Watchroom app origin | Lets the Watchroom web page hand the party to the extension (`bridge.js`). Nothing else runs on that site. |
-| Content script on the supported streaming hosts (`SITE_MATCHES` in `apps/extension/src/sites.ts`) | Reads and controls the video player (play, pause, seek, position) and shows the party overlay. Only on these hosts, never on all sites. |
+| Content script on the supported streaming hosts (`SITE_MATCHES` in `apps/extension/src/sites.ts`) | Reads and controls the video player (play, pause, seek, position) and shows the party overlay. Only on these hosts. |
+| `http://*/*` and `https://*/*` host access, with a content script (`detect.js`) in every web frame | Finds the main video on any page the host wants to share, including players embedded from another site (ADR 0020). It reads only the size, sound and playback state of media elements. It does nothing until the user joins a party, and stops when that party's tab closes or leaves the party. |
 | `MAIN` world script on Netflix only | Netflix seeks must go through its player API. Direct `currentTime` writes break its player. |
 
-There are no `host_permissions`, no `tabs`, `cookies`, `webRequest` or `downloads`, and no remote code: every script ships in the zip. These are the factors Chrome names as slowing review, so this manifest keeps review simple. The policy check fails any build that adds them.
+There is no `tabs`, `cookies`, `webRequest` or `downloads` permission, and no remote code: every script ships in the zip. Broad host access is a factor Chrome names as slowing review, and users see a warning that the extension can read data on all websites. The owner accepted this (ADR 0020). Before a release, check by hand how Firefox asks existing users for the new host access. The policy check fails any build that asks for more.
 
 **Icons:** the manifest ships 16, 32, 48 and 128 px PNGs in `apps/extension/public/icon/`, and the toolbar button uses the same set. They are rendered from the web favicon (`apps/web/public/favicon.svg`) by `node scripts/render-icons.ts`. The 128 px icon has 96 px artwork and 16 px of transparent padding, as the Chrome Web Store asks. `scripts/check-extension.ts` fails the build if any size is missing, the wrong size, or has no alpha channel (it does not inspect the pixels, so check the padding by eye after rerendering). After changing the favicon, rerun the script and commit the PNGs.
 
@@ -28,7 +29,7 @@ The extension's background script opens one WebSocket to the Watchroom room serv
 * whether the tab is hidden;
 * technical data: the client kind and extension version (in `hello`) and clock timestamps (in `ping`). Like any connection, the server also sees the IP address and the browser's User-Agent. The Worker uses the address (an IPv6 address cut to its /64) in memory for rate limits, the room receives only a keyed hash of it for connection limits, and neither logs it (`workers/room/src/ipkey.ts`, hardening 17c and 17j2).
 
-It sends nothing else, and nothing to any other host: there is no other network code. Room data is kept until 24 hours after the room goes idle (parent design, privacy).
+It sends nothing else, and nothing to any other host: there is no other network code. What the video detector finds (media elements) stays in the memory of the user's browser and is never sent or stored. Room data is kept until 24 hours after the room goes idle (parent design, privacy).
 
 **Firefox:** the declared categories are the list `DATA_COLLECTION_REQUIRED` in `scripts/lib/extension-policy.ts` (issue #30). The manifest and the release check both read it, so it is the only place to change. It declares `websiteActivity` (play, pause, seek and sync status), `browsingActivity` (the shared title's watch URL, content id and page title) and `personalCommunications` (chat and reactions). The display name is a party nickname and is not declared as personal information (owner decision). Nothing is optional. Declared categories appear in Firefox's install prompt and must be accepted by the user.
 

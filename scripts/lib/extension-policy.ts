@@ -9,15 +9,20 @@ export interface ContentScript {
   world?: string
   all_frames?: boolean
   match_about_blank?: boolean
+  run_at?: string
 }
 
 export interface Manifest {
+  manifest_version?: number
+  name?: string
+  description?: string
+  background?: unknown
   version?: string
   icons?: Record<string, string>
   action?: { default_title?: string; default_icon?: Record<string, string> }
   minimum_chrome_version?: string
   permissions?: string[]
-  host_permissions?: unknown
+  host_permissions?: string[]
   optional_host_permissions?: unknown
   optional_permissions?: unknown
   externally_connectable?: unknown
@@ -33,6 +38,12 @@ export interface Manifest {
     }
   }
 }
+
+/**
+ * Every web page, for the video detector (ADR 0020). Nothing wider: no file:, ftp: or <all_urls>.
+ */
+export const ALL_PAGES: readonly string[] = ['http://*/*', 'https://*/*']
+export const EXTENSION_PERMISSIONS: readonly string[] = ['storage']
 
 /** The gecko id the config falls back to; a release must replace it (hardening 17m). */
 export const PLACEHOLDER_GECKO_ID = 'watchroom@watchroom.example'
@@ -115,30 +126,53 @@ export interface ManifestContext {
   packageVersion: string
   /** The only script allowed to run in the page's MAIN world (Netflix's player API). */
   mainWorldScript: string
-  /** Scripts allowed to use all_frames or match_about_blank. Empty today. */
-  allFramesScripts: string[]
+  /** The only script allowed on every page and in every frame: the video detector. */
+  detectorScript: string
   /** A release build: the gecko id must be the real one, not the placeholder. */
   release?: boolean
 }
 
 export const MIN_CHROME_VERSION = 116
 
+/** Everything else is refused, so a new browser feature cannot widen a build unnoticed. */
+const MANIFEST_KEYS = new Set([
+  'manifest_version',
+  'name',
+  'description',
+  'version',
+  'icons',
+  'action',
+  'minimum_chrome_version',
+  'permissions',
+  'host_permissions',
+  'background',
+  'content_scripts',
+  'web_accessible_resources',
+  'browser_specific_settings',
+])
+const CONTENT_SCRIPT_KEYS = new Set([
+  'matches',
+  'js',
+  'css',
+  'world',
+  'all_frames',
+  'match_about_blank',
+  'run_at',
+])
+
 export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   const errors: string[] = []
   const perms = m.permissions ?? []
-  if (perms.length !== 1 || perms[0] !== 'storage')
-    errors.push(`permissions must be exactly ["storage"], got ${JSON.stringify(perms)}`)
-  for (const key of [
-    'host_permissions',
-    'optional_host_permissions',
-    'optional_permissions',
-    'externally_connectable',
-    'update_url',
-    'key',
-    'content_security_policy',
-  ] as const) {
-    if (m[key] !== undefined) errors.push(`${key} is not allowed`)
-  }
+  if (!sameSet(perms, EXTENSION_PERMISSIONS))
+    errors.push(
+      `permissions must be exactly ${JSON.stringify(EXTENSION_PERMISSIONS)}, got ${JSON.stringify(perms)}`,
+    )
+  if (!sameSet(m.host_permissions ?? [], ALL_PAGES))
+    errors.push(
+      `host_permissions must be exactly ${JSON.stringify(ALL_PAGES)}, got ${JSON.stringify(m.host_permissions ?? [])}`,
+    )
+  for (const key of Object.keys(m))
+    if (!MANIFEST_KEYS.has(key)) errors.push(`${key} is not allowed`)
 
   for (const origin of ctx.appOrigins) {
     const problem = appOriginProblem(origin)
@@ -147,6 +181,19 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   const appMatches = ctx.appOrigins.map((o) => `${o}/*`)
   const allowedMatches = new Set([...ctx.siteMatches, ...appMatches])
   const siteMatches = new Set(ctx.siteMatches)
+
+  const nested: [string, object | undefined, string[]][] = [
+    ['action', m.action, ['default_title', 'default_icon']],
+    ['browser_specific_settings', m.browser_specific_settings, ['gecko']],
+    [
+      'gecko',
+      m.browser_specific_settings?.gecko,
+      ['id', 'strict_min_version', 'data_collection_permissions'],
+    ],
+  ]
+  for (const [name, value, allowed] of nested)
+    for (const key of Object.keys(value ?? {}))
+      if (!allowed.includes(key)) errors.push(`${name}.${key} is not allowed`)
 
   for (const [i, r] of (m.web_accessible_resources ?? []).entries()) {
     const matches = r.matches ?? []
@@ -159,7 +206,16 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   for (const cs of m.content_scripts ?? []) {
     const name = (cs.js ?? []).join(',') || '(no js)'
     const matches = cs.matches ?? []
+    for (const key of Object.keys(cs))
+      if (!CONTENT_SCRIPT_KEYS.has(key)) errors.push(`content script ${name} may not use ${key}`)
     if (!matches.length) errors.push(`content script ${name} has no matches`)
+    if ((cs.js ?? []).length === 1 && cs.js?.[0] === ctx.detectorScript) {
+      if (!sameSet(matches, ALL_PAGES))
+        errors.push(`content script ${name} must match exactly ${JSON.stringify(ALL_PAGES)}`)
+      if (cs.world === 'MAIN') errors.push(`content script ${name} may not run in the MAIN world`)
+      if (cs.match_about_blank) errors.push(`content script ${name} may not use match_about_blank`)
+      continue
+    }
     for (const match of matches) {
       if (!match.startsWith('https://'))
         errors.push(`content script ${name} match ${match} must be https`)
@@ -172,13 +228,8 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
       if (matches.some((x) => appMatches.includes(x)))
         errors.push(`content script ${name} runs in the MAIN world on the app origin`)
     }
-    // An entry without scripts (CSS only) is never on the list, so it cannot use these flags.
-    const js = cs.js ?? []
-    const framesAllowed = js.length > 0 && js.every((f) => ctx.allFramesScripts.includes(f))
-    if (cs.all_frames && !framesAllowed)
-      errors.push(`content script ${name} may not use all_frames`)
-    if (cs.match_about_blank && !framesAllowed)
-      errors.push(`content script ${name} may not use match_about_blank`)
+    if (cs.all_frames) errors.push(`content script ${name} may not use all_frames`)
+    if (cs.match_about_blank) errors.push(`content script ${name} may not use match_about_blank`)
   }
 
   const chrome = Number(m.minimum_chrome_version)
@@ -210,6 +261,11 @@ export function checkManifest(m: Manifest, ctx: ManifestContext): string[] {
   return errors
 }
 
+/** Same entries in any order. Sorted comparison, so a duplicate counts as a difference. */
+function sameSet(a: readonly string[], b: readonly string[]): boolean {
+  return JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
+}
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '0.0.0.0'])
 
 /** A store build may only trust exact https origins on public hosts. */
@@ -220,6 +276,7 @@ export function appOriginProblem(origin: string): string | null {
   } catch {
     return 'is not a URL'
   }
+  if (origin.includes('*')) return 'must not contain a wildcard'
   if (url.origin !== origin) return 'must be an exact origin (no path, slash or whitespace)'
   if (url.protocol !== 'https:') return 'must be https'
   if (LOOPBACK_HOSTS.has(url.hostname) || url.hostname.endsWith('.localhost'))
@@ -247,6 +304,8 @@ export interface ScanAllow {
  * forms; the MV3 default CSP remains the runtime backstop for everything else.
  */
 export const SCAN_RULES: ScanRule[] = [
+  // Cookies and request headers: the extension never reads them.
+  { id: 'credential-access', pattern: /document\.cookie|extraHeaders|requestHeaders/g },
   { id: 'localhost', pattern: /localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0/g },
   // import("https://...") and protocol relative import("//...").
   { id: 'remote-import', pattern: /import\(\s*["'`](?:https?:)?\/\//g },

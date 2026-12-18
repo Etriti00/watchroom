@@ -44,3 +44,9 @@ export async function bindExtension(args: {
   const r = await request({ type: 'ext.bindRoom', ...args }, 'ext.bound', 2000)
   return r !== null
 }
+
+/** The party is over for this tab, so the extension forgets it. There is no reply. */
+export function unbindExtension(): void {
+  const payload: BridgeToExtension = { type: 'ext.unbind' }
+  window.postMessage({ source: BRIDGE_SOURCE_APP, payload }, location.origin)
+}

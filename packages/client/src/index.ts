@@ -4,6 +4,7 @@ import type { RoomClient } from './room-client.js'
 export * from './room-client.js'
 export * from './html5-adapter.js'
 export * from './media-heuristics.js'
+export * from './frame-reports.js'
 export * from './tier-strategy.js'
 
 export interface BindOptions {

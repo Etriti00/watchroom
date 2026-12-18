@@ -16,7 +16,7 @@ Hosts want to share video from sites the extension does not know, without pastin
 - **Encrypted media goes to co-browsing**, where each viewer uses their own login. Capture protection is never worked around.
 - **Problems with a running share are named:** a black picture, missing tab audio, or a window or screen share without audio.
 - **Playback stays server authoritative** (ADR 0003). Only a playback rate control is added.
-- **The extension will request access to all sites and read only `webRequest`** so it can detect media anywhere, including inside iframes. It never reads request headers, response headers or cookies, and never changes a request. URLs it sees stay on the host's device unless the host confirms one. This permission change ships in its own pull request with the release policy update.
+- **The extension will request access to all sites and read only `webRequest`** so it can detect media anywhere, including inside iframes. It never reads request headers, response headers or cookies, and never changes a request. URLs it sees stay on the host's device unless the host confirms one. The detector runs only while the tab that joined a party still shows it. Without one, the page scripts wait for a message and read nothing. `webRequest` is added together with the direct link suggestion that needs it, not before. The release check allows exactly the permissions in use, and only the detector script on all sites. Because that script runs everywhere, the background gives the party's token only to the player script on the supported streaming sites.
 
 ## Alternatives considered
 
@@ -31,3 +31,4 @@ Hosts want to share video from sites the extension does not know, without pastin
 - Some harmless links, such as those with a query string, an id in the path, or a name with accents or brackets, are not offered for direct playback.
 - The link check reads only the text of the link. It cannot recognize a token that looks like a word, such as one made only of letters or split into short pieces, or see that a public name resolves to a private address. The host's confirmation is the last step, and the server and the guest's player must repeat the check.
 - Users see a broad permission warning, and store review will be stricter.
+- A player added to a page that is otherwise quiet is found within about 2 seconds if it sits in a custom element. In a built in element such as a `div`, or beyond the first 200 custom elements, it can take 15 seconds or more.
