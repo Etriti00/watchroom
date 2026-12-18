@@ -49,17 +49,13 @@ function mayCarryAccess(segment: string, isFile: boolean): boolean {
   } catch {
     return true
   }
-  if (!(isFile ? /^[A-Za-z0-9._ -]{1,100}$/ : /^[A-Za-z0-9_ -]{0,32}$/).test(s)) return true
+  if (!(isFile ? /^[A-Za-z0-9._ -]{1,100}$/ : /^[A-Za-z0-9._ -]{0,32}$/).test(s)) return true
   if (UUID.test(s)) return true
-  return s
-    .split(/[._ -]/)
-    .some(
-      (w) =>
-        w.length >= 24 ||
-        /^\d{10,}$/.test(w) ||
-        (/\d/.test(w) && /[a-z]/i.test(w) && w.length >= 8 && !ORDINARY_MIX.test(w)) ||
-        (/\d/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w)),
-    )
+  return s.split(/[._ -]/).some((w) => {
+    if (w.length >= 24 || /^\d{10,}$/.test(w)) return true
+    if (!/\d/.test(w) || !/[a-z]/i.test(w) || ORDINARY_MIX.test(w)) return false
+    return w.length >= 8 || (/[a-z]/.test(w) && /[A-Z]/.test(w))
+  })
 }
 
 /**

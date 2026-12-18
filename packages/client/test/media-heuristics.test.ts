@@ -36,6 +36,7 @@ describe('rejectReason', () => {
     ['too small: width', { width: 299 }, 'too_small'],
     ['too small: height', { height: 179 }, 'too_small'],
     ['too small: NaN width', { width: NaN }, 'too_small'],
+    ['too small: NaN height', { height: NaN }, 'too_small'],
     ['not visible: NaN area', { visibleArea: NaN }, 'not_visible'],
     ['not visible: zero area', { visibleArea: 0 }, 'not_visible'],
     ['not visible: negative area', { visibleArea: -5 }, 'not_visible'],

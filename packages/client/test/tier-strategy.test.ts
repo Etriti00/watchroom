@@ -13,6 +13,9 @@ describe('checkDirectUrl', () => {
     ['https://cdn.example.com/shows/season-01/S01E02.mp4', 'mp4'],
     ['https://cdn.example.com/hls/bbb_1080p_60fps/index.m3u8', 'hls'],
     ['https://cdn.example.com/1080p60fps/episode12.mp4', 'mp4'],
+    ['https://cdn.example.com/Season1/Episode2.mp4', 'mp4'],
+    ['https://cdn.example.com/video/Trailer1080p.mp4', 'mp4'],
+    ['https://cdn.example.com/tears-of-steel.ism/manifest.mpd', 'dash'],
   ])('accepts the public link %s', (url, format) => {
     expect(checkDirectUrl(url)).toEqual({ ok: true, url, format })
   })
