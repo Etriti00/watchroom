@@ -81,6 +81,61 @@ describe('applyControl', () => {
   })
 })
 
+describe('applyControl rate', () => {
+  it('keeps position continuous at effectiveAt and advances at the new rate while playing', () => {
+    const s = { ...loaded(), playing: true, position: 1000, serverTimeAtPosition: 10_000, rate: 1 }
+    const next = applyControl(s, { a: 'rate', r: 1.5 }, 12_000)
+    expect(next).not.toBeNull()
+    expect(next!).toMatchObject({
+      playing: true,
+      position: 3000,
+      rate: 1.5,
+      serverTimeAtPosition: 12_000,
+      revision: 1,
+      waitingFor: [],
+    })
+    expect(expectedPosition(next!, 13_000)).toBe(4500)
+  })
+
+  it('rebases the paused position at effectiveAt', () => {
+    const s = { ...loaded(), playing: false, position: 1000, serverTimeAtPosition: 10_000, rate: 1 }
+    const next = applyControl(s, { a: 'rate', r: 2 }, 12_000)
+    expect(next).not.toBeNull()
+    expect(next!).toMatchObject({
+      playing: false,
+      position: 1000,
+      rate: 2,
+      serverTimeAtPosition: 12_000,
+      revision: 1,
+    })
+  })
+
+  it('the same rate is a no op', () => {
+    expect(applyControl(loaded(), { a: 'rate', r: 1 }, 10)).toBeNull()
+    const s = { ...loaded(), rate: 0.5 }
+    expect(applyControl(s, { a: 'rate', r: 0.5 }, 10)).toBeNull()
+  })
+
+  it('no media is a no op', () => {
+    expect(applyControl(initialState(), { a: 'rate', r: 1.5 }, 10)).toBeNull()
+  })
+
+  it('load resets the rate to 1', () => {
+    const s = applyControl(
+      { ...loaded(), playing: true, position: 9000, rate: 1.5 },
+      {
+        a: 'load',
+        mediaId: 'other',
+        title: null,
+        source: { kind: 'url', url: 'https://example.com/b.mp4' },
+      },
+      100,
+    )
+    expect(s).not.toBeNull()
+    expect(s!.rate).toBe(1)
+  })
+})
+
 describe('computeLead', () => {
   it('has a floor of 120 ms', () => expect(computeLead([])).toBe(120))
   it('adds a margin to the worst one way delay', () => expect(computeLead([30, 150])).toBe(190))

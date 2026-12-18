@@ -19,6 +19,9 @@ import type { RoomClient } from '@watchroom/client'
 import { m, REACTION_EMOJI } from '../lib/messages'
 import type { ActivePlayer } from './Stage'
 
+/** Speeds every player we embed supports, YouTube included. */
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2]
+
 export function formatTime(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
   const h = Math.floor(s / 3600)
@@ -161,6 +164,22 @@ export function ControlBar(p: Props) {
                 )}
               </IconButton>
             </>
+          )}
+          {hasMedia && seekable && (
+            <select
+              aria-label={m.speed}
+              title={m.speed}
+              value={p.playback.rate}
+              disabled={!p.canControl}
+              onChange={(e) => p.client.setRate(Number(e.target.value))}
+              className="h-11 rounded-full bg-surface-2 px-3 text-sm tabular-nums transition hover:bg-surface-3 disabled:opacity-50"
+            >
+              {SPEEDS.map((s) => (
+                <option key={s} value={s}>
+                  {s}×
+                </option>
+              ))}
+            </select>
           )}
           <IconButton label={m.fullscreen} onClick={p.onFullscreen}>
             <Maximize className="size-5" />

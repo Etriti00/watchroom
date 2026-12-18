@@ -53,7 +53,7 @@ function setup() {
     sendStatus: (s, sync) => statuses.push(`${s}|${sync}`),
     onBlocked: () => {},
     onAutoplayBlocked: () => {},
-    setTimeout: (cb) => (timers.push(cb), null),
+    setTimeout: (cb) => timers.push(cb),
     clearTimeout: () => {},
   })
   const state = (over: Partial<PlaybackState>): PlaybackState => ({
@@ -68,8 +68,18 @@ function setup() {
     waitingFor: [],
     ...over,
   })
-  const tick = () => timers.splice(0).forEach((cb) => cb())
-  return { player, session, sent, statuses, state, tick, advance: (ms: number) => (now += ms) }
+  const takeTimers = () => timers.splice(0)
+  const tick = () => takeTimers().forEach((cb) => cb())
+  return {
+    takeTimers,
+    player,
+    session,
+    sent,
+    statuses,
+    state,
+    tick,
+    advance: (ms: number) => (now += ms),
+  }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0))
@@ -137,6 +147,67 @@ describe('SyncSession drift correction', () => {
     await flush()
     expect(player.position).toBe(1400)
     expect(player.rates.at(-1)).toBe(1)
+    session.dispose()
+  })
+
+  it('corrects around the room speed, not around 1', async () => {
+    const { player, session, state, tick, advance } = setup()
+    player.paused = false
+    session.apply(state({ playing: true, rate: 1.5, revision: 2 }))
+    await flush()
+    expect(player.rates.at(-1)).toBe(1.5)
+    advance(1000)
+    player.position = 1500 + 100 // 100 ms ahead of 1.5x playback
+    tick()
+    expect(player.rates.at(-1)).toBeCloseTo(1.5 - 0.05, 5)
+    advance(400)
+    player.position = 2100 + 3000 // a jump: the controller seeks
+    tick()
+    await flush()
+    expect(player.position).toBe(2100)
+    expect(player.rates.at(-1)).toBe(1.5)
+    session.dispose()
+  })
+
+  it.each([
+    [1, 1030, true],
+    [1.5, 1530, false],
+    [1.5, 1545, true],
+  ])(
+    'at speed %d, position %d after a second starts a correction: %s',
+    async (rate, pos, nudged) => {
+      const { player, session, state, tick, advance } = setup()
+      player.paused = false
+      session.apply(state({ playing: true, rate, revision: 2 }))
+      await flush()
+      advance(1000)
+      player.position = pos
+      tick()
+      expect(player.rates.at(-1) !== rate).toBe(nudged)
+      session.dispose()
+    },
+  )
+
+  it('leaves the player alone until a speed change takes effect', async () => {
+    const { player, session, state, takeTimers, advance } = setup()
+    player.paused = false
+    session.apply(state({ playing: true, revision: 2 }))
+    await flush()
+    advance(1000)
+    player.position = 1000
+    const before = player.rates.length
+    session.apply(
+      state({ playing: true, rate: 2, position: 1200, serverTimeAtPosition: 2200, revision: 3 }),
+    )
+    player.position = 1100
+    advance(100)
+    const [loop, run] = takeTimers()
+    loop?.()
+    expect(player.rates.length).toBe(before)
+    advance(100)
+    player.position = 1200
+    run?.()
+    expect(player.rates.at(-1)).toBe(2)
     session.dispose()
   })
 })

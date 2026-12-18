@@ -122,7 +122,7 @@ export const ChatMessage = z.object({
 })
 export type ChatMessage = z.infer<typeof ChatMessage>
 
-const ControlAction = z.enum(['play', 'pause', 'seek', 'load'])
+const ControlAction = z.enum(['play', 'pause', 'seek', 'load', 'rate'])
 
 // ---------------------------------------------------------------- client to server
 export const ClientMessage = z.discriminatedUnion('t', [
@@ -144,6 +144,7 @@ export const ClientMessage = z.discriminatedUnion('t', [
     id: z.string().max(40),
     a: ControlAction,
     p: z.number().finite().min(0).optional(),
+    r: z.number().finite().min(0.25).max(2).optional(),
     m: z
       .strictObject({
         mediaId: MediaId,

@@ -164,6 +164,41 @@ test.describe('watch party', () => {
     },
   )
 
+  // Waits for drift correction to settle, so it runs alone like the other timing tests.
+  test(
+    'the host changes the speed for everyone, and viewers stay in sync',
+    { tag: '@perf' },
+    async ({ browser }) => {
+      const host = await newPerson(browser, 'Alex')
+      const guest = await newPerson(browser, 'Sam')
+      const url = await startParty(host.page, 'Alex')
+      await joinParty(guest.page, url, 'Sam')
+      await loadLink(host.page)
+      await guest.page.getByRole('button', { name: 'Allow' }).click()
+      const videos = [host.page.getByTestId('room-video'), guest.page.getByTestId('room-video')]
+      for (const v of videos) await expect(v).toHaveJSProperty('readyState', 4, { timeout: 15_000 })
+      await host.page.getByRole('button', { name: 'Play (Space)' }).click()
+      for (const v of videos) await expect(v).toHaveJSProperty('paused', false)
+
+      await host.page.getByLabel('Playback speed').selectOption('1.5')
+      await expect(guest.page.getByLabel('Playback speed')).toHaveValue('1.5')
+      // Drift correction moves each player by up to 0.05 around the shared speed.
+      for (const v of videos) {
+        await expect
+          .poll(() => v.evaluate((el: HTMLVideoElement) => Math.abs(el.playbackRate - 1.5)))
+          .toBeLessThanOrEqual(0.051)
+      }
+      await waitUntilSettled([host.page, guest.page], 1500, 10_000, 1.5)
+      const [a, b] = await Promise.all([
+        sampleVideo(host.page, 25, 120),
+        sampleVideo(guest.page, 25, 120),
+      ])
+      expect(offsetP95(a, b)).toBeLessThan(200)
+      await host.ctx.close()
+      await guest.ctx.close()
+    },
+  )
+
   test('a viewer that drifts is pulled back into sync', async ({ browser }) => {
     const host = await newPerson(browser, 'Alex')
     const guest = await newPerson(browser, 'Sam')

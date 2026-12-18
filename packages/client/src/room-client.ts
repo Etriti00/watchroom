@@ -402,6 +402,11 @@ export class RoomClient {
     })
   }
 
+  /** Change the shared playback speed. */
+  setRate(r: number): void {
+    this.send({ t: 'ctl', id: cid(), a: 'rate', r, br: this.snap.playback.revision })
+  }
+
   load(
     m: { mediaId: string; title?: string; source: NonNullable<PlaybackState['source']> },
     p?: number,
