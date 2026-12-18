@@ -53,7 +53,8 @@ function mayCarryAccess(segment: string, isFile: boolean): boolean {
   if (UUID.test(s)) return true
   return s.split(/[._ -]/).some((w) => {
     if (w.length >= 24 || /^\d{10,}$/.test(w)) return true
-    if (!/\d/.test(w) || !/[a-z]/i.test(w) || ORDINARY_MIX.test(w)) return false
+    if (!/\d/.test(w) || !/[a-z]/i.test(w)) return false
+    if (w.length < 16 && ORDINARY_MIX.test(w)) return false
     return w.length >= 8 || (/[a-z]/.test(w) && /[A-Z]/.test(w))
   })
 }

@@ -64,6 +64,8 @@ describe('checkDirectUrl', () => {
     'https://cdn.example.com/d/7XQ2K9LMNPR4A/Movie.2024.1080p.mp4',
     'https://cdn.example.com/dl/2k9x7qm4vz1/a.mp4',
     'https://cdn.example.com/a1b2c3d4e5f6/a.mp4',
+    'https://cdn.example.com/qkzvbnmwlrtpas1234/a.mp4',
+    'https://cdn.example.com/QKZVBNMWLRTPAS12.mp4',
     'https://cdn.example.com/v/7XQ2K9LMNPR4A.mp4',
     'https://5f4dcc3b5aa765d61d8327deb882cf99.cdn.example.com/a.mp4',
     'https://3f2504e0-4f89-41d3-9a0c-0305e82c3301.example.com/a.mp4',
