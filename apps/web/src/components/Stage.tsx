@@ -44,6 +44,8 @@ interface StageProps {
   volume: number
   screen: { identity: string; video: VideoTrack; audio: RemoteTrack | null } | null
   sharing: boolean
+  /** This person's tab is the party's source, even if it is not being shared right now. */
+  ownShare: boolean
   shareIssues: CaptureIssue[]
   onShareTab: () => void
   callReady: boolean
@@ -53,7 +55,9 @@ interface StageProps {
 }
 
 export function Stage(p: StageProps) {
-  const src = p.playback.source
+  // After stopping, the host picks what is next instead of waiting for their own share.
+  const stopped = p.ownShare && !p.sharing
+  const src = stopped ? null : p.playback.source
   return (
     <div
       className={`theater relative flex h-full w-full justify-center bg-black ${
@@ -62,7 +66,7 @@ export function Stage(p: StageProps) {
           : 'items-center overflow-hidden'
       }`}
     >
-      {src === null && <SourcePicker {...p} />}
+      {src === null && <SourcePicker {...p} stopped={stopped} />}
       {src?.kind === 'url' && <UrlPlayer key={src.url} source={src} {...p} />}
       {src?.kind === 'youtube' && <YouTubePlayer key={src.videoId} source={src} {...p} />}
       {src?.kind === 'tab' && <TabView {...p} />}
@@ -231,7 +235,6 @@ function YouTubePlayer(p: StageProps & { source: Extract<MediaSource, { kind: 'y
 function TabView(p: StageProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
-  const toast = useToast()
   const [idle, setIdle] = useState(false)
   useEffect(() => {
     p.client.status('ready', 'in_sync', 0, Math.round(p.client.clock.rtt))
@@ -293,17 +296,18 @@ function TabView(p: StageProps) {
               <div>
                 <p className="font-semibold">{m.shareIssue[issue].title}</p>
                 <p className="mt-1 text-sm text-fg-muted">{m.shareIssue[issue].help}</p>
+                {issue === 'black_picture' && !p.extension && (
+                  <p className="mt-1 text-sm text-fg-muted">{m.extensionMissing}</p>
+                )}
               </div>
             </div>
           )}
         </div>
         {issue && (
           <div className="mt-4 flex flex-wrap justify-center gap-3">
-            {issue === 'black_picture' && (
+            {issue === 'black_picture' && p.extension && (
               <button
-                onClick={() =>
-                  p.extension ? p.onUseExtension() : toast(m.extensionMissing, 'info')
-                }
+                onClick={p.onUseExtension}
                 className="h-11 rounded-control px-5 font-semibold text-accent-fg brand-gradient"
               >
                 {m.useExtension}
@@ -320,7 +324,7 @@ function TabView(p: StageProps) {
       </Card>
     )
   }
-  if (!p.screen) return <Card>{m.connecting}…</Card>
+  if (!p.screen) return <Card>{m.waitingForShare}…</Card>
   return (
     <div className={`h-full w-full${idle ? ' cursor-none' : ''}`}>
       <video
@@ -396,8 +400,13 @@ function SitePanel({
 
 // ------------------------------------------------------------------ source picker
 
-function SourcePicker(p: StageProps) {
+function SourcePicker(p: StageProps & { stopped: boolean }) {
   const toast = useToast()
+  const title = useRef<HTMLHeadingElement>(null)
+  // The button that stopped the share is gone, so keyboard users continue here.
+  useEffect(() => {
+    if (p.stopped) title.current?.focus()
+  }, [p.stopped])
   const [url, setUrl] = useState('')
   const [err, setErr] = useState<string | null>(null)
 
@@ -436,7 +445,9 @@ function SourcePicker(p: StageProps) {
             <Users className="size-4" aria-hidden /> {m.emptyRoomTitle}. {m.emptyRoomBody}
           </p>
         )}
-        <h2 className="text-center text-2xl font-semibold">{m.pickTitle}</h2>
+        <h2 ref={title} tabIndex={-1} className="text-center text-2xl font-semibold outline-none">
+          {m.pickTitle}
+        </h2>
         <p className="mt-1 text-center text-fg-muted">{m.pickBody}</p>
         <form onSubmit={submit} noValidate className="mt-8">
           <label

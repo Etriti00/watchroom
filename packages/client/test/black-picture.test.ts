@@ -3,6 +3,7 @@ import {
   BLACK_LEVEL,
   MAX_BRIGHT_SHARE,
   MIN_SAMPLES,
+  MIN_SPAN_MS,
   WINDOW_MS,
   BlackPictureDetector,
   isBlackFrame,
@@ -28,7 +29,8 @@ describe('constants', () => {
   it('exports the expected limits', () => {
     expect(BLACK_LEVEL).toBe(16)
     expect(MAX_BRIGHT_SHARE).toBe(0.005)
-    expect(WINDOW_MS).toBe(4000)
+    expect(WINDOW_MS).toBe(6000)
+    expect(MIN_SPAN_MS).toBe(2000)
     expect(MIN_SAMPLES).toBe(5)
   })
 })
@@ -129,22 +131,22 @@ describe('BlackPictureDetector.add', () => {
     const d = new BlackPictureDetector()
     d.add(0, black())
     d.add(2000, black())
-    d.add(5000, black()) // window starts at 1000, so 0 is dropped, 2000 stays
-    expect(d.samples().map((s) => s.at)).toEqual([2000, 5000])
+    d.add(7000, black()) // window starts at 1000, so 0 is dropped, 2000 stays
+    expect(d.samples().map((s) => s.at)).toEqual([2000, 7000])
   })
 
   it('keeps a sample exactly WINDOW_MS old', () => {
     const d = new BlackPictureDetector()
     d.add(1000, black())
-    d.add(5000, black()) // cutoff = 1000, sample at 1000 stays
-    expect(d.samples().map((s) => s.at)).toEqual([1000, 5000])
+    d.add(7000, black()) // cutoff = 1000, sample at 1000 stays
+    expect(d.samples().map((s) => s.at)).toEqual([1000, 7000])
   })
 
   it('drops a sample one ms over WINDOW_MS old', () => {
     const d = new BlackPictureDetector()
     d.add(999, black())
-    d.add(5000, black()) // cutoff = 1000, sample at 999 is dropped
-    expect(d.samples().map((s) => s.at)).toEqual([5000])
+    d.add(7000, black()) // cutoff = 1000, sample at 999 is dropped
+    expect(d.samples().map((s) => s.at)).toEqual([7000])
   })
 })
 
@@ -166,20 +168,19 @@ describe('BlackPictureDetector.verdict', () => {
     expect(d.verdict()).toBeNull()
   })
 
-  it('is null with MIN_SAMPLES samples but a span under WINDOW_MS / 2', () => {
+  it('is null with MIN_SAMPLES samples but a span under MIN_SPAN_MS', () => {
     const d = new BlackPictureDetector()
     for (let i = 0; i < MIN_SAMPLES; i++) d.add(i * 400, black())
     expect(d.verdict()).toBeNull()
   })
 
-  it('is true with MIN_SAMPLES samples spanning exactly WINDOW_MS / 2', () => {
+  it('is true with MIN_SAMPLES samples spanning exactly MIN_SPAN_MS', () => {
     const d = new BlackPictureDetector()
-    const half = WINDOW_MS / 2
-    for (let i = 0; i < MIN_SAMPLES; i++) d.add(i * (half / (MIN_SAMPLES - 1)), black())
+    for (let i = 0; i < MIN_SAMPLES; i++) d.add(i * (MIN_SPAN_MS / (MIN_SAMPLES - 1)), black())
     expect(d.verdict()).toBe(true)
   })
 
-  it('is true with MIN_SAMPLES samples spanning more than WINDOW_MS / 2', () => {
+  it('is true with MIN_SAMPLES samples spanning more than MIN_SPAN_MS', () => {
     const d = new BlackPictureDetector()
     d.add(0, black())
     d.add(1000, black())
@@ -187,6 +188,16 @@ describe('BlackPictureDetector.verdict', () => {
     d.add(3000, black())
     d.add(4000, black())
     expect(d.verdict()).toBe(true)
+  })
+
+  it('stays true with the late, uneven timers of a background tab', () => {
+    const d = new BlackPictureDetector()
+    const verdicts = Array.from({ length: 60 }, (_, i) => {
+      d.add(i * 1000 + ((i * 37) % 200), black())
+      return d.verdict()
+    })
+    expect(verdicts.slice(MIN_SAMPLES - 1)).not.toContain(null)
+    expect(verdicts.at(-1)).toBe(true)
   })
 
   it('is true only when every sample is black', () => {

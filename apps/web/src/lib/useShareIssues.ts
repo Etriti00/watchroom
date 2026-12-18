@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react'
 import { BlackPictureDetector, captureIssues, type CaptureIssue } from '@watchroom/client'
+import { m } from './messages'
 
 /** Enough to tell black from a picture, cheap enough to run during a whole film. */
 const SAMPLE_WIDTH = 64
 const SAMPLE_HEIGHT = 36
 const SAMPLE_EVERY_MS = 500
+/** Picture and sound start separately, so a share is judged only after both had time to. */
+const SETTLE_MS = 2000
 
 function surfaceOf(track: MediaStreamTrack) {
   const { displaySurface } = track.getSettings()
@@ -19,6 +22,7 @@ function surfaceOf(track: MediaStreamTrack) {
  */
 export function useShareIssues(track: MediaStreamTrack | null, hasAudio: boolean): CaptureIssue[] {
   const [black, setBlack] = useState<boolean | null>(null)
+  const [settled, setSettled] = useState(false)
 
   useEffect(() => {
     if (!track) return
@@ -32,6 +36,7 @@ export function useShareIssues(track: MediaStreamTrack | null, hasAudio: boolean
     video.srcObject = new MediaStream([track])
     // A share that ends right away aborts this; there is nothing to judge then.
     video.play().catch(() => {})
+    const settle = setTimeout(() => setSettled(true), SETTLE_MS)
     const timer = setInterval(() => {
       if (!picture || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return
       picture.drawImage(video, 0, 0, SAMPLE_WIDTH, SAMPLE_HEIGHT)
@@ -39,11 +44,27 @@ export function useShareIssues(track: MediaStreamTrack | null, hasAudio: boolean
       setBlack(detector.verdict())
     }, SAMPLE_EVERY_MS)
     return () => {
+      clearTimeout(settle)
       clearInterval(timer)
       video.srcObject = null
       setBlack(null)
+      setSettled(false)
     }
   }, [track])
 
-  return track ? captureIssues({ surface: surfaceOf(track), hasAudio, black }) : []
+  const issues =
+    track && settled ? captureIssues({ surface: surfaceOf(track), hasAudio, black }) : []
+
+  // The host is usually looking at the shared tab, so the party tab's name carries the warning.
+  const worst = issues[0]
+  useEffect(() => {
+    if (!worst) return
+    const before = document.title
+    document.title = `⚠ ${m.shareIssue[worst].title}`
+    return () => {
+      document.title = before
+    }
+  }, [worst])
+
+  return issues
 }

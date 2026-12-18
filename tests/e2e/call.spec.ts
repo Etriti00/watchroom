@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
+import { BRIDGE_SOURCE_APP, BRIDGE_SOURCE_EXT } from '@watchroom/protocol'
 import { joinParty, newPerson, startParty } from '../fixtures/room'
 import { callIdentities, dropPartySocket, lastCallGrant, recordSockets } from '../fixtures/livekit'
 
@@ -144,31 +145,59 @@ test('the host is told when guests get no sound or a black picture', async ({ br
     host.page.evaluate((n) => {
       Object.assign((window as unknown as { test: object }).test, n)
     }, next)
-  await startParty(host.page, 'Alex')
+  // Answers like the extension's bridge, which the browser in this project does not have.
+  await host.page.addInitScript(
+    ([app, ext]) =>
+      addEventListener('message', (ev) => {
+        const msg = ev.data as { source?: string; payload?: { type?: string; roomId?: string } }
+        if (msg.source !== app || !location.search.includes('ext')) return
+        const { type, roomId } = msg.payload ?? {}
+        if (type === 'ext.ping')
+          postMessage({ source: ext, payload: { type: 'ext.pong', version: '1' } }, location.origin)
+        if (type === 'ext.bindRoom')
+          postMessage({ source: ext, payload: { type: 'ext.bound', roomId } }, location.origin)
+      }),
+    [BRIDGE_SOURCE_APP, BRIDGE_SOURCE_EXT] as const,
+  )
+  const url = await startParty(host.page, 'Alex')
   const share = host.page.getByRole('button', { name: /Share a browser tab/ }).first()
   const stop = host.page.getByRole('button', { name: 'Stop sharing', exact: true })
   const black = host.page.getByText('The shared picture is black')
   const silent = host.page.getByText('Your friends hear no sound')
+  const pick = host.page.getByRole('heading', { name: 'What are we watching?' })
+  const useExtension = host.page.getByRole('button', { name: 'Use the extension' })
   await expect(share).toBeEnabled({ timeout: 15_000 })
   await share.click()
-  await expect(silent).toBeVisible({ timeout: 15_000 })
-  await expect(black).toBeVisible({ timeout: 10_000 })
-  await expect(host.page.getByRole('button', { name: 'Use the extension' })).toBeVisible()
+  await expect(black).toBeVisible({ timeout: 15_000 })
+  // The tab's name says so too, for a host who is looking at the shared tab.
+  await expect(host.page).toHaveTitle(/The shared picture is black/)
+  await expect(host.page.getByText('Install the Watchroom extension')).toBeVisible()
+  await expect(useExtension).toBeHidden()
   const { violations } = await new AxeBuilder({ page: host.page }).include('main').analyze()
   expect(violations).toEqual([])
 
-  // A picture returns.
+  // A picture returns, still without sound.
   await set({ color: '#3a7' })
-  await expect(black).toBeHidden({ timeout: 10_000 })
-  await expect(silent).toBeVisible()
+  await expect(silent).toBeVisible({ timeout: 10_000 })
+  await expect(black).toBeHidden()
 
-  // Shared again, with sound.
+  // Stopping leads back to the choices, and a share with sound has nothing to report.
   await set({ sound: true })
   await stop.click()
-  await expect(stop).toBeHidden()
+  await expect(pick).toBeFocused()
+  await expect(host.page).toHaveTitle('Watchroom')
   await share.click()
   await expect(host.page.getByRole('heading', { name: 'You are sharing a tab' })).toBeVisible()
   await expect(silent).toBeHidden()
+
+  // With the extension, a black share can be swapped for it.
+  await host.page.goto(`${url}?ext`)
+  await expect(pick).toBeVisible({ timeout: 15_000 })
+  await expect(share).toBeEnabled({ timeout: 15_000 })
+  await share.click()
+  await useExtension.click({ timeout: 15_000 })
+  await expect(host.page.getByText('click “Watch with your party”').first()).toBeVisible()
+  await expect(pick).toBeVisible()
   await host.ctx.close()
 })
 

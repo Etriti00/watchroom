@@ -46,7 +46,8 @@ export const m = {
   useSitesHelp:
     'Everyone plays the title on their own account and the Watchroom extension keeps you in sync.',
   extensionMissing: 'Install the Watchroom extension to sync streaming sites.',
-  extensionReady: 'Extension connected. Open the title in another tab and click “Use this tab”.',
+  extensionReady:
+    'Extension connected. Open the title in another tab and click “Watch with your party”.',
   playingOnSite: (site: string) => `Playing on ${site}`,
   openOnSite: (site: string) => `Open on ${site}`,
   siteHelp: 'The video plays in your own streaming tab. Keep this tab open for chat and calls.',
@@ -103,10 +104,11 @@ export const m = {
   sharing: 'You are sharing a tab',
   stopSharing: 'Stop sharing',
   useExtension: 'Use the extension',
+  waitingForShare: 'Waiting for the shared tab',
   shareIssue: {
     black_picture: {
       title: 'The shared picture is black',
-      help: 'Protected sites like Netflix always share as black. Use the extension instead: everyone plays the title on their own account, in sync.',
+      help: 'Protected sites like Netflix always share as black. With the Watchroom extension, everyone plays the title on their own account, in sync.',
     },
     no_tab_audio: {
       title: 'Your friends hear no sound',

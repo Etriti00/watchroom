@@ -234,11 +234,10 @@ function LiveRoom({
     const token = client.memberToken
     if (!token) return
     const ok = await bindExtension({ roomId, name, token, wsUrl: wsUrl(roomId) })
-    toast(
-      ok ? 'Extension connected. Open your title and click “Use this tab”.' : m.extensionMissing,
-      ok ? 'success' : 'warning',
-    )
-  }, [client, name, roomId, toast])
+    // The extension takes over from a share, which would otherwise keep running unseen.
+    if (ok && call.state.sharing) await call.shareTab(false)
+    toast(ok ? m.extensionReady : m.extensionMissing, ok ? 'success' : 'warning')
+  }, [call, client, name, roomId, toast])
 
   const fullscreen = useCallback(() => {
     const el = stageRef.current
@@ -333,6 +332,7 @@ function LiveRoom({
                 volume={effectiveVolume}
                 screen={call.state.screen}
                 sharing={call.state.sharing}
+                ownShare={snap.playback.mediaId === `livekit:${snap.me}`}
                 shareIssues={shareIssues}
                 onShareTab={() => void shareTab()}
                 callReady={call.state.status === 'connected'}

@@ -9,8 +9,14 @@ export const BLACK_LEVEL = 16
 /** A frame is black when bright pixels are at most this share of all pixels. */
 export const MAX_BRIGHT_SHARE = 0.005
 
-/** How far back, in ms, samples are kept. */
-export const WINDOW_MS = 4000
+/**
+ * How far back, in ms, samples are kept. The party tab is usually in the background during a
+ * share, where timers run about once a second, so this leaves room for MIN_SAMPLES late ones.
+ */
+export const WINDOW_MS = 6000
+
+/** A verdict needs samples at least this far apart, in ms. */
+export const MIN_SPAN_MS = 2000
 
 /** A verdict needs at least this many samples. */
 export const MIN_SAMPLES = 5
@@ -54,13 +60,13 @@ export class BlackPictureDetector {
     this.#dropOld()
   }
 
-  /** false as soon as any stored sample is not black; true once enough samples span half the window; otherwise null. */
+  /** false as soon as any stored sample is not black; true once enough samples span MIN_SPAN_MS; otherwise null. */
   verdict(): boolean | null {
     if (this.#samples.some((s) => !s.black)) return false
     if (this.#samples.length < MIN_SAMPLES) return null
     const newest = this.#samples[this.#samples.length - 1]!.at
     const oldest = this.#samples[0]!.at
-    return newest - oldest >= WINDOW_MS / 2 ? true : null
+    return newest - oldest >= MIN_SPAN_MS ? true : null
   }
 
   /** The stored samples, oldest first, as fresh copies. */
