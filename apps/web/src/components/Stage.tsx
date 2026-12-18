@@ -241,9 +241,11 @@ function TabView(p: StageProps) {
     if (audioRef.current) audioRef.current.volume = p.volume
   }, [p.volume, p.screen])
 
-  // Cinema mode: hide the cursor after 3 s without movement.
+  // Cinema mode: hide the cursor after 3 s without movement. The screen object is a new one after
+  // every chat message or speaker change, so it must not restart the timer.
+  const watching = !p.sharing && p.screen !== null
   useEffect(() => {
-    if (p.sharing || !p.screen) return
+    if (!watching) return
     let timer: ReturnType<typeof setTimeout>
     const reset = () => {
       setIdle(false)
@@ -258,7 +260,7 @@ function TabView(p: StageProps) {
       window.removeEventListener('pointermove', reset)
       window.removeEventListener('pointerdown', reset)
     }
-  }, [p.sharing, p.screen])
+  }, [watching])
 
   if (p.sharing) {
     return (

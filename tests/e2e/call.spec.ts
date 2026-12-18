@@ -105,6 +105,12 @@ test('a host shares a browser tab and the guest watches it live', async ({ brows
   await tv.hover()
   await expect.poll(cursor).toBe('auto')
   await expect.poll(cursor, { timeout: 6000 }).toBe('none')
+  // Other people's activity is not a movement.
+  const chat = host.page.getByPlaceholder('Say something nice')
+  await chat.fill('Great scene')
+  await chat.press('Enter')
+  await expect(guest.page.getByText('Great scene').first()).toBeVisible()
+  expect(await cursor()).toBe('none')
   await guest.page.mouse.move(200, 200)
   await expect.poll(cursor).toBe('auto')
   await host.ctx.close()
