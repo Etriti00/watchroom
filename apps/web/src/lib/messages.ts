@@ -86,6 +86,8 @@ export const m = {
     'Your browser blocked the camera or microphone. Allow it from the address bar, then try again.',
   fullscreen: 'Fullscreen (F)',
   volume: 'Volume',
+  speed: 'Playback speed',
+  speedChanged: (rate: number) => `Speed is now ${rate}×`,
   shortcuts: 'Keyboard shortcuts',
   status: {
     in_sync: 'In sync',

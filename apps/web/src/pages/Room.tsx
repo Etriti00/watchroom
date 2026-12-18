@@ -205,6 +205,16 @@ function LiveRoom({
     prevHost.current = snap.host
   }, [snap.host, snap.me, snap.members, toast])
 
+  // Say so when the speed changes: the menu alone changes silently for everyone else.
+  const { rate, mediaId } = snap.playback
+  const lastSpeed = useRef({ rate, mediaId })
+  useEffect(() => {
+    const last = lastSpeed.current
+    lastSpeed.current = { rate, mediaId }
+    // A new title starts at 1x again, which needs no notice.
+    if (last.mediaId === mediaId && last.rate !== rate) toast(m.speedChanged(rate), 'info')
+  }, [rate, mediaId, toast])
+
   useEffect(() => {
     if (call.state.error === 'denied') toast(m.mediaDenied, 'warning')
   }, [call.state.error, toast])

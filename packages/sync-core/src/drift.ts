@@ -63,6 +63,8 @@ export class DriftController {
   private lossEstimate = 0
   private lossLearned = false
   private rate = 1
+  /** The room's speed. Corrections are relative to 1; the session adds the two. */
+  private base = 1
   /** The drift, rate and time of a start from rate 1, until the next tick measures it. */
   private pendingStart: { drift: number; rate: number; at: number } | null = null
   smoothed = 0
@@ -81,9 +83,16 @@ export class DriftController {
     this.pendingStart = null
   }
 
+  /** Follow a new room speed. The session resets the controller on every state anyway. */
+  setBase(rate: number): void {
+    this.base = rate
+    this.reset()
+  }
+
   /** Learned position loss, in ms, when the rate leaves 1. Kept across resets: it is the player's. */
   get rateStartLoss(): number {
-    return Math.max(0, this.lossEstimate)
+    // Only leaving rate 1 costs anything; at another room speed the player has already left it.
+    return this.base === 1 ? Math.max(0, this.lossEstimate) : 0
   }
 
   /** The rate last asked of the player; 1 after a reset or a hard seek. */
@@ -91,7 +100,7 @@ export class DriftController {
     return this.rate
   }
 
-  /** Measured time a seek takes to land, to aim slightly ahead. */
+  /** Measured wall clock time a seek takes to land, to aim slightly ahead. */
   noteSeekLatency(ms: number): void {
     this.seekLatency = this.seekLatency === 0 ? ms : 0.7 * this.seekLatency + 0.3 * ms
   }
@@ -132,6 +141,8 @@ export class DriftController {
   /** Drift at which starting a correction cannot leave the player worse off than waiting. */
   private startThreshold(drift: number): number {
     const { settleBelowMs: settle, ignoreBelowMs: cap } = this.cfg
+    // The finer thresholds are measured at 1x only; readings are noisier in media time when faster.
+    if (this.base !== 1) return cap
     const loss = this.rateStartLoss
     const t = drift > 0 ? Math.max(settle, loss / 2) : settle + loss
     return Math.min(cap, t)
@@ -161,7 +172,7 @@ export class DriftController {
   private measureStart(raw: number, now: number): void {
     const p = this.pendingStart
     this.pendingStart = null
-    if (!p || now - p.at > this.cfg.rateStartMeasureWithinMs) return
+    if (!p || this.base !== 1 || now - p.at > this.cfg.rateStartMeasureWithinMs) return
     // A jump big enough for a hard seek is a stall or a user seek, not the rate change.
     if (Math.abs(raw) >= this.cfg.hardSeekMs) return
     const observed = p.drift + (p.rate - 1) * (now - p.at) - raw
@@ -189,7 +200,7 @@ export class DriftController {
     this.rate = 1
     this.pendingStart = null
     this.window = []
-    return { kind: 'seek', toMs: Math.max(0, expectedMs + this.seekLatency) }
+    return { kind: 'seek', toMs: Math.max(0, expectedMs + this.seekLatency * this.base) }
   }
 }
 

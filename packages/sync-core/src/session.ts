@@ -97,8 +97,8 @@ export class SyncSession {
   private async execute(): Promise<void> {
     const st = this.state
     if (!st || this.disposed) return
-    this.drift.reset()
-    this.player.setRate(1)
+    this.drift.setBase(st.rate)
+    this.player.setRate(st.rate)
     this.settleUntil = this.ports.now() + SETTLE_AFTER_COMMAND_MS
     const target = this.expectedNow()
     const off = Math.abs(this.player.getPosition() - target)
@@ -193,6 +193,8 @@ export class SyncSession {
     if (
       !st.playing ||
       !clock.ready ||
+      // A command is waiting for its effective time; correcting now would apply it early.
+      this.scheduled !== null ||
       now < this.settleUntil ||
       this.player.isPaused() ||
       this.player.isBuffering() ||
@@ -202,10 +204,12 @@ export class SyncSession {
       return
     }
     const action = this.drift.step(this.player.getPosition(), this.expectedNow(), now)
-    if (action.kind === 'rate') this.player.setRate(action.rate)
+    // Added, not multiplied: drift is in media time, so scaling the nudge with the room speed
+    // would make it overshoot and hunt at 1.5x and above.
+    if (action.kind === 'rate') this.player.setRate(st.rate + action.rate - 1)
     else if (action.kind === 'seek') {
-      // Leave any correction rate behind: the controller now expects rate 1.
-      this.player.setRate(1)
+      // Leave any correction behind: the controller now expects the room's plain speed.
+      this.player.setRate(st.rate)
       this.markOwn(null)
       this.settleUntil = now + SETTLE_AFTER_COMMAND_MS
       const t0 = this.ports.now()

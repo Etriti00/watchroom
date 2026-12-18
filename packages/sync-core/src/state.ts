@@ -10,6 +10,7 @@ export type Control =
   | { a: 'play'; p?: number }
   | { a: 'pause'; p?: number }
   | { a: 'seek'; p: number }
+  | { a: 'rate'; r: number }
   | { a: 'load'; mediaId: string; title: string | null; source: MediaSource; p?: number }
 
 export function initialState(): PlaybackState {
@@ -48,6 +49,13 @@ export function applyControl(
     case 'seek':
       if (state.mediaId === null) return null
       return { ...base, position: Math.max(0, c.p) }
+    case 'rate':
+      if (state.mediaId === null) return null
+      if (c.r === state.rate) return null
+      // While paused, keep when the pause takes effect: moving it later on every speed change
+      // would postpone the pause itself.
+      if (!state.playing) return { ...state, rate: c.r, revision: base.revision }
+      return { ...base, position: at, rate: c.r }
     case 'load':
       return {
         ...base,

@@ -642,6 +642,12 @@ export class Room extends DurableObject<Env> {
       this.send(ws, { t: 'error', code: 'bad_message', msg: 'Missing media.', ref: msg.id })
       return
     }
+    // Only our own players follow a shared speed: a shared tab is live, and Netflix ignores it.
+    const kind = this.playback.source?.kind
+    if (msg.a === 'rate' && (msg.r === undefined || kind === 'tab' || kind === 'site')) {
+      this.send(ws, { t: 'error', code: 'bad_message', msg: 'Invalid control.', ref: msg.id })
+      return
+    }
     const lead = this.currentLead()
     const effectiveAt = Date.now() + lead
     const next =
@@ -659,11 +665,13 @@ export class Room extends DurableObject<Env> {
           )
         : msg.a === 'seek'
           ? applyControl(this.playback, { a: 'seek', p: msg.p ?? 0 }, effectiveAt)
-          : applyControl(
-              this.playback,
-              { a: msg.a, ...(msg.p !== undefined ? { p: msg.p } : {}) },
-              effectiveAt,
-            )
+          : msg.a === 'rate'
+            ? applyControl(this.playback, { a: 'rate', r: msg.r! }, effectiveAt)
+            : applyControl(
+                this.playback,
+                { a: msg.a, ...(msg.p !== undefined ? { p: msg.p } : {}) },
+                effectiveAt,
+              )
     if (!next) {
       // Idempotent no op: acknowledge with the current state to the sender only.
       this.send(ws, {
@@ -678,9 +686,12 @@ export class Room extends DurableObject<Env> {
     // Someone chose to play: stop waiting for whoever is stuck right now. A new title starts fresh.
     const excused =
       msg.a === 'load' ? [] : msg.a === 'play' ? this.stalledPlayerIds() : this.playback.excused
-    // A play or a new title from a member ends an automatic wait by hand.
-    if (this.playback.autoPaused) this.emitWaitEnd('user')
-    this.playback = { ...next, autoPaused: false, waitSince: null, excused }
+    // A control from a member ends an automatic wait by hand. A new speed does not: nobody asked
+    // to stop waiting, and the room must still resume by itself.
+    const keepWait = msg.a === 'rate' && this.playback.autoPaused
+    if (this.playback.autoPaused && !keepWait) this.emitWaitEnd('user')
+    const waitSince = keepWait ? this.playback.waitSince : null
+    this.playback = { ...next, autoPaused: keepWait, waitSince, excused }
     meta.lastActivityAt = Date.now()
     await this.ctx.storage.put('playback', this.playback)
     this.broadcast({

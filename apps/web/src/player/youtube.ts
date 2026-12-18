@@ -8,6 +8,7 @@ interface YTPlayer {
   getDuration(): number
   getPlayerState(): number
   setVolume(v: number): void
+  setPlaybackRate(rate: number): void
   mute(): void
   unMute(): void
   destroy(): void
@@ -133,8 +134,9 @@ export class YouTubeAdapter implements PlayerAdapter {
     this.player?.seekTo(ms / 1000, true)
   }
 
-  setRate(): void {
-    // Discrete rates only; the drift controller uses seeks for this adapter.
+  /** Only ever a shared speed (SPEEDS), which YouTube offers: drift is corrected with seeks here. */
+  setRate(rate: number): void {
+    this.player?.setPlaybackRate(rate)
   }
 
   setVolume(v: number): void {

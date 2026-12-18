@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  ChevronDown,
   Maximize,
   Smile,
   Mic,
@@ -13,7 +14,13 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react'
-import { REACTIONS, type PlaybackState, type Reaction } from '@watchroom/protocol'
+import {
+  REACTIONS,
+  SPEEDS,
+  type PlaybackState,
+  type Reaction,
+  type Speed,
+} from '@watchroom/protocol'
 import { expectedPosition } from '@watchroom/sync-core'
 import type { RoomClient } from '@watchroom/client'
 import { m, REACTION_EMOJI } from '../lib/messages'
@@ -88,8 +95,8 @@ export function ControlBar(p: Props) {
   return (
     <div className="flex flex-col gap-1 border-t border-line bg-surface/95 px-3 pb-3 pt-1 backdrop-blur sm:px-4">
       {hasMedia && seekable && (
-        <div className="flex items-center gap-3">
-          <span className="w-14 text-right text-xs tabular-nums text-fg-muted">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <span className="w-11 text-right text-xs sm:w-14 tabular-nums text-fg-muted">
             {formatTime(shown)}
           </span>
           <input
@@ -107,10 +114,17 @@ export function ControlBar(p: Props) {
             onPointerUp={() => commitScrub()}
             onKeyUp={() => commitScrub()}
           />
-          <span className="w-14 text-xs tabular-nums text-fg-muted">{formatTime(duration)}</span>
+          <span className="w-11 text-xs sm:w-14 tabular-nums text-fg-muted">
+            {formatTime(duration)}
+          </span>
+          <SpeedSelect
+            rate={p.playback.rate}
+            canControl={p.canControl}
+            onChange={(r) => p.client.setRate(r)}
+          />
         </div>
       )}
-      <div className="flex items-center gap-1.5 sm:gap-2">
+      <div className="flex items-center gap-1 sm:gap-2">
         {hasMedia && p.playback.source?.kind !== 'tab' && (
           <IconButton
             label={playing ? 'Pause (Space)' : 'Play (Space)'}
@@ -144,7 +158,7 @@ export function ControlBar(p: Props) {
           />
         </div>
         <ReactionBar onReact={(e) => p.client.react(e)} />
-        <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+        <div className="ml-auto flex items-center gap-1 sm:gap-2">
           {p.call.available && (
             <>
               <IconButton label={m.mic} onClick={p.onMic} active={p.call.mic}>
@@ -176,6 +190,34 @@ export function ControlBar(p: Props) {
     else p.onBlocked()
     setScrub(null)
   }
+}
+
+function SpeedSelect(p: { rate: number; canControl: boolean; onChange: (r: Speed) => void }) {
+  return (
+    <div className="relative shrink-0">
+      <select
+        aria-label={m.speed}
+        title={p.canControl ? m.speed : m.onlyHost}
+        value={p.rate}
+        disabled={!p.canControl}
+        onChange={(e) => {
+          const next = SPEEDS.find((s) => s === Number(e.target.value))
+          if (next) p.onChange(next)
+        }}
+        className="h-11 cursor-pointer appearance-none rounded-full bg-surface-2 pl-3 pr-7 text-sm tabular-nums text-fg transition hover:bg-surface-3 disabled:cursor-not-allowed disabled:bg-transparent disabled:text-fg-muted disabled:opacity-100"
+      >
+        {SPEEDS.map((s) => (
+          <option key={s} value={s}>{`${s}×`}</option>
+        ))}
+      </select>
+      {p.canControl && (
+        <ChevronDown
+          className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 text-fg-muted"
+          aria-hidden
+        />
+      )}
+    </div>
+  )
 }
 
 function ReactionBar({ onReact }: { onReact: (e: Reaction) => void }) {
