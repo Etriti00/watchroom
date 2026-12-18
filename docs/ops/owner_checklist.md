@@ -37,7 +37,7 @@ The repository is private on the free plan. GitHub refuses branch protection, re
 
 1. **Account and plan.** Choose the plan (parent design open question 3). Check that Workers Analytics Engine is listed under Workers & Pages for that plan.
 2. **Login.** `pnpm --filter @watchroom/room exec wrangler login`. Verify: `pnpm --filter @watchroom/room exec wrangler whoami` names your account.
-3. **Deploy token** (for the staging deploy workflow, plan item 5b, when it is built): My Profile, API Tokens, Create token, template "Edit Cloudflare Workers", limited to this account. Store it as the repository secret `CLOUDFLARE_API_TOKEN` (GitHub Free has no environment secrets for a private repository, ADR 0018), never in the repository. The template covers every Worker in the account, production included: it cannot be limited to one Worker. Verify: `CLOUDFLARE_API_TOKEN=<token> pnpm --filter @watchroom/room exec wrangler whoami` names the account. Then rotate it on a schedule, and at once if it may have leaked (runbook, Deploy token leaked).
+3. **Deploy token** (for the staging deploy workflow, plan item 5b, when it is built): My Profile, API Tokens, Create token, template "Edit Cloudflare Workers", limited to this account. Create it in the **staging** account only (Staging, below): the template covers every Worker in its account and cannot be limited to one Worker, so production stays in another account. Store it as the repository secret `CLOUDFLARE_API_TOKEN` (GitHub Free has no environment secrets for a private repository, ADR 0018), never in the repository. Verify: `CLOUDFLARE_API_TOKEN=<token> pnpm --filter @watchroom/room exec wrangler whoami` names the account. Then rotate it on a schedule, and at once if it may have leaked (runbook, Deploy token leaked).
 4. **Worker secrets.** Each command prompts for the value, or reads it from a pipe as in GitHub step 4:
    * `LOG_SALT`: `openssl rand -base64 32`.
    * `CREATE_CODE`: `openssl rand -base64 24`. Share it only with people allowed to create parties.
@@ -52,11 +52,11 @@ The repository is private on the free plan. GitHub refuses branch protection, re
 
 ## Staging (plan item 5b)
 
-Staging is its own Worker, `watchroom-staging`, with its own rooms, secrets and metrics dataset. `.github/workflows/deploy-staging.yml` deploys it on every push to `main`, then checks health and runs the probe against it. The workflow is skipped until step 6 sets `STAGING_URL`. It runs on Workers Free: over a daily limit, requests fail until 00:00 UTC, and nothing is charged.
+Staging is its own Worker, `watchroom-staging`, in its own Cloudflare account, with its own rooms, secrets and metrics dataset. The separate account keeps the deploy token away from production (ADR 0018). `.github/workflows/deploy-staging.yml` deploys it on every push to `main`, then checks health and runs the probe against it. The workflow is skipped until step 6 sets `STAGING_URL`. It runs on Workers Free: over a daily limit, requests fail until 00:00 UTC, and nothing is charged.
 
 Do the steps in order. Each secret comes from `openssl` and is used for nothing else.
 
-1. **Cloudflare account and login:** Cloudflare steps 1 and 2 above, on the Free plan.
+1. **A separate Cloudflare account,** on the Free plan, with an email address other than production's. Log wrangler in to it only while setting secrets (`wrangler logout` and log in again to production afterwards), or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for the staging account in that shell.
 2. **workers.dev address.** Dashboard, Workers & Pages. On a new account, choose your `workers.dev` subdomain when asked. The staging address is `https://watchroom-staging.<subdomain>.workers.dev`. Verify: the subdomain is shown on that page.
 3. **LiveKit project for staging:** LiveKit steps 1 and 2 below, as a separate project named for staging. Note its URL (`wss://<project>.livekit.cloud`), API key and API secret.
 4. **Worker secrets.** The first command creates the `watchroom-staging` Worker when wrangler asks; answer yes.
@@ -76,10 +76,10 @@ Do the steps in order. Each secret comes from `openssl` and is used for nothing 
    printf %s "$code" | gh secret set STAGING_PROBE_CODE
    unset code
    ```
-6. **Deploy token and settings in GitHub.** Create the token as in Cloudflare step 3 ("Edit Cloudflare Workers", this account only), then:
+6. **Deploy token and settings in GitHub.** In the staging account, create the token as in Cloudflare step 3 ("Edit Cloudflare Workers", the staging account only, delete the zone policy), then:
    ```sh
    gh secret set CLOUDFLARE_API_TOKEN          # paste the token
-   gh variable set CLOUDFLARE_ACCOUNT_ID --body <account id from the dashboard's Workers & Pages page>
+   gh variable set CLOUDFLARE_ACCOUNT_ID --body <staging account id from the dashboard's Workers & Pages page>
    gh variable set STAGING_LIVEKIT_ORIGIN --body https://<project>.livekit.cloud
    gh variable set STAGING_URL --body https://watchroom-staging.<subdomain>.workers.dev
    ```

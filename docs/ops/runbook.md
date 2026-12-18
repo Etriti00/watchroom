@@ -36,11 +36,11 @@ Recovery is automatic: the next passing run closes the issue. If the probe is wr
 
 ## Deploy token leaked
 
-When `CLOUDFLARE_API_TOKEN` may be exposed: a supply chain advisory for a package the deploy job installs (esbuild, workerd, wrangler, Vite and their dependencies), an unexpected Deploy staging run, or a deployment nobody made. The token can edit every Worker in the account, production included.
+When `CLOUDFLARE_API_TOKEN` may be exposed: a supply chain advisory for a package the deploy job installs (esbuild, workerd, wrangler, Vite and their dependencies), an unexpected Deploy staging run, or a deployment nobody made. The token can edit every Worker in the staging account and read their secrets and logs; it cannot reach production, which lives in another account (ADR 0018).
 
-1. Revoke first: Cloudflare, My Profile, API Tokens, roll or delete the token. Store a new one with `gh secret set CLOUDFLARE_API_TOKEN` (read from a pipe, never as an argument).
-2. Check both Workers: `pnpm --filter @watchroom/room exec wrangler deployments list --env=""` and `... --env staging`. Roll back any version nobody recognises (Rollback, below).
-3. Rotate the Worker secrets of both, as in the owner checklist, Cloudflare step 4: `LOG_SALT`, `CREATE_CODE`, `PROBE_CODE` (and the GitHub `PROBE_CODE` or `STAGING_PROBE_CODE` to match), and the LiveKit key and secret in each LiveKit project.
+1. Revoke first: in the staging account, My Profile, API Tokens, roll or delete the token. Store a new one with `gh secret set CLOUDFLARE_API_TOKEN` (read from a pipe, never as an argument).
+2. Check staging: `pnpm --filter @watchroom/room exec wrangler deployments list --env staging` (logged in to the staging account). Roll back any version nobody recognises (Rollback, below). Production needs no check unless its own credentials were also exposed.
+3. Rotate the staging Worker's secrets, as in the owner checklist, Staging steps 4 and 5: `LOG_SALT`, `CREATE_CODE`, `PROBE_CODE` (and `STAGING_PROBE_CODE` to match), and its LiveKit key and secret.
 4. Review Workers Logs from the time of exposure for `room.created` and `ws.open` volumes that do not match your own use.
 
 ## Rollback
