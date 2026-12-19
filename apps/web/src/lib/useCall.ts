@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  AudioPresets,
   Room,
   RoomEvent,
   Track,
@@ -42,6 +43,12 @@ const INITIAL: CallState = {
   someoneSpeaking: false,
   error: null,
 }
+
+// Screen shares ignore videoEncoding.
+const SHARE_VIDEO = {
+  videoCodec: 'vp9',
+  screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30 },
+} as const
 
 const CAMERA_CAPTURE = { resolution: { width: 640, height: 360 } }
 
@@ -239,11 +246,7 @@ export function useCall(client: RoomClient, enabled: boolean) {
             contentHint: 'motion',
             selfBrowserSurface: 'exclude',
           },
-          {
-            videoCodec: 'vp9',
-            // Screen shares ignore videoEncoding.
-            screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30 },
-          },
+          SHARE_VIDEO,
         )
         refresh()
         return true
@@ -255,6 +258,36 @@ export function useCall(client: RoomClient, enabled: boolean) {
     [refresh],
   )
 
+  /** Sends another tab's video the way a tab share is sent, so guests need nothing new. */
+  const shareVideo = useCallback(
+    async (media: { video: MediaStreamTrack; audio: MediaStreamTrack }): Promise<boolean> => {
+      const lp = roomRef.current?.localParticipant
+      if (!lp) return false
+      try {
+        await lp.setScreenShareEnabled(false)
+        await lp.publishTrack(media.video, {
+          ...SHARE_VIDEO,
+          source: Track.Source.ScreenShare,
+          degradationPreference: 'maintain-resolution',
+        })
+        await lp.publishTrack(media.audio, {
+          source: Track.Source.ScreenShareAudio,
+          audioPreset: AudioPresets.musicHighQualityStereo,
+          dtx: false,
+          forceStereo: true,
+        })
+        // The call may have moved to another room meanwhile, without this video.
+        return roomRef.current?.localParticipant === lp
+      } catch {
+        await lp.setScreenShareEnabled(false).catch(() => {})
+        return false
+      } finally {
+        refresh()
+      }
+    },
+    [refresh],
+  )
+
   const identity = roomRef.current?.localParticipant.identity ?? null
-  return { state, setDevice, shareTab, identity }
+  return { state, setDevice, shareTab, shareVideo, identity }
 }

@@ -10,6 +10,13 @@ export default defineContentScript({
   matches: [...new Set(APP_ORIGINS.map((o) => `${new URL(o).protocol}//${new URL(o).hostname}/*`))],
   runAt: 'document_start',
   main() {
+    const toApp = (payload: unknown) =>
+      window.postMessage({ source: BRIDGE_SOURCE_EXT, payload }, location.origin)
+    // What the extension says without being asked, such as a video found in another tab.
+    browser.runtime.onMessage.addListener((msg: unknown) => {
+      const m = msg as { kind?: unknown; payload?: unknown } | null
+      if (m?.kind === 'toApp' && APP_ORIGINS.includes(location.origin)) toApp(m.payload)
+    })
     window.addEventListener('message', (ev: MessageEvent) => {
       if (ev.source !== window || ev.origin !== location.origin || !APP_ORIGINS.includes(ev.origin))
         return
@@ -18,8 +25,7 @@ export default defineContentScript({
       void browser.runtime
         .sendMessage({ kind: 'bridge', payload: data.payload })
         .then((reply: unknown) => {
-          if (reply)
-            window.postMessage({ source: BRIDGE_SOURCE_EXT, payload: reply }, location.origin)
+          if (reply) toApp(reply)
         })
     })
   },

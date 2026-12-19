@@ -39,9 +39,33 @@ export const m = {
   pasteLink: 'Paste a video link',
   pasteHelp: 'YouTube, .mp4, .webm or .m3u8 links work. The link must be https.',
   play: 'Play',
+  foundTitle: 'Videos in your other tabs',
+  foundHelp: 'Sends only the video and its sound, not the rest of the tab.',
+  foundNone: 'Open a video in another tab and it appears here.',
+  foundCount: (n: number) =>
+    n === 0
+      ? ''
+      : n === 1
+        ? '1 video found in your other tabs'
+        : `${n} videos found in your other tabs`,
+  foundNeedsExtension: 'With the Watchroom extension, videos in your other tabs appear here.',
+  foundPlayer: (host: string) => `Player from ${host}`,
+  playFound: 'Play for everyone',
+  openingFound: 'Connecting…',
+  openingFoundStatus: (title: string) => `Connecting to ${title}`,
+  foundOwnAccounts:
+    'This site protects its videos. Go to that tab and click “Watch with your party”: everyone plays it on their own account, in sync.',
+  foundUnsupported:
+    'This site protects its videos, so it cannot be sent. You can try sharing the tab below, but your friends may see black.',
+  videoEnded: {
+    gone: 'That video is no longer available. Open it again, then pick it here.',
+    blocked: 'This site does not let the browser pass on its video. Share the tab instead.',
+    encrypted: 'This video is protected, so the browser does not pass it on.',
+    unsupported: 'The video could not be sent. Try again, or share the tab instead.',
+  },
   shareTab: 'Share a browser tab',
   shareTabHelp:
-    'Stream any tab to the party. Copy protected sites like Netflix show black, use the extension for those.',
+    'Sends the whole tab. Use it when a video is not found or cannot be sent by itself.',
   useSites: 'Watch Netflix, YouTube and more on your own accounts',
   useSitesHelp:
     'Everyone plays the title on their own account and the Watchroom extension keeps you in sync.',
@@ -104,6 +128,11 @@ export const m = {
   linkError: 'This link does not allow other sites to play it. Try sharing a tab instead.',
   newHost: (name: string) => `${name} is now the host`,
   sharing: 'You are sharing a tab',
+  sharingVideo: 'Your friends are watching your video',
+  shareInterrupted: 'The call was interrupted, so your video stopped. Pick it again to continue.',
+  partyMovedOn: 'The party is playing something else, so your share stopped.',
+  sharingVideoHelp:
+    'Play, pause and skip in the tab where it plays, and keep that tab open. Use headphones so the call does not echo it.',
   stopSharing: 'Stop sharing',
   useExtension: 'Use the extension',
   waitingForShare: 'Waiting for the shared tab',

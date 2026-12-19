@@ -324,6 +324,49 @@ export type RoomInfo = z.infer<typeof RoomInfo>
 
 // ---------------------------------------------------------------- extension bridge (web app <-> extension)
 export { BRIDGE_SOURCE_APP, BRIDGE_SOURCE_EXT } from './constants.js'
+
+const Sdp = z.string().max(65_536)
+
+/** What the tab that plays a video sends to connect to the party tab (WebRTC, same browser). */
+export const MediaSignal = z.union([
+  z.strictObject({ offer: Sdp }),
+  z.strictObject({
+    candidate: z.strictObject({
+      candidate: z.string().max(1000),
+      sdpMid: z.string().max(16).nullable(),
+      sdpMLineIndex: z.number().int().min(0).max(8).nullable(),
+    }),
+  }),
+])
+export type MediaSignal = z.infer<typeof MediaSignal>
+
+const MediaSession = z.string().uuid()
+/** Names one player in one document, so that nothing else can take its place. */
+const FoundId = z.string().max(100)
+
+/** A video the extension found in another tab. It never carries the page's address. */
+export const FoundMedia = z.strictObject({
+  id: FoundId,
+  /** The tab's title, as its page chose it. */
+  title: z.string().max(200),
+  /** Host name of the tab, from the browser. */
+  site: z.string().max(253),
+  /** Host name of the embedded page the video is in, when that is another one. */
+  player: z.string().max(253).nullable(),
+  kind: z.enum(['video', 'audio']),
+  encrypted: z.boolean(),
+  /** The extension can keep everyone in step on this site, each on their own account. */
+  ownAccounts: z.boolean(),
+})
+export type FoundMedia = z.infer<typeof FoundMedia>
+
+/**
+ * Why a video is not (or no longer) sent: its page left, the browser refuses to hand out its
+ * picture, it is encrypted, or this browser cannot do it.
+ */
+export const MediaEnd = z.enum(['gone', 'blocked', 'encrypted', 'unsupported'])
+export type MediaEnd = z.infer<typeof MediaEnd>
+
 export const BridgeToExtension = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('ext.ping') }),
   z.strictObject({
@@ -334,11 +377,18 @@ export const BridgeToExtension = z.discriminatedUnion('type', [
     wsUrl: z.string().url().max(300),
   }),
   z.strictObject({ type: z.literal('ext.unbind') }),
+  z.strictObject({ type: z.literal('ext.media.list') }),
+  z.strictObject({ type: z.literal('ext.media.open'), session: MediaSession, id: FoundId }),
+  z.strictObject({ type: z.literal('ext.media.answer'), session: MediaSession, sdp: Sdp }),
+  z.strictObject({ type: z.literal('ext.media.close'), session: MediaSession }),
 ])
 export type BridgeToExtension = z.infer<typeof BridgeToExtension>
 export const BridgeFromExtension = z.discriminatedUnion('type', [
   z.object({ type: z.literal('ext.pong'), version: z.string() }),
   z.object({ type: z.literal('ext.bound'), roomId: z.string() }),
+  z.object({ type: z.literal('ext.media.found'), media: z.array(FoundMedia).max(20) }),
+  z.object({ type: z.literal('ext.media.signal'), session: MediaSession, signal: MediaSignal }),
+  z.object({ type: z.literal('ext.media.ended'), session: MediaSession, reason: MediaEnd }),
 ])
 export type BridgeFromExtension = z.infer<typeof BridgeFromExtension>
 
