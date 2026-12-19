@@ -17,6 +17,7 @@ import { m } from '../lib/messages'
 import { claims, prefs, tokens } from '../lib/storage'
 import { useToast } from '../lib/toast'
 import { useCall } from '../lib/useCall'
+import { useTabVideos } from '../lib/useTabVideos'
 import { useShareIssues } from '../lib/useShareIssues'
 import { Logo } from '../components/Logo'
 import { Stage, type ActivePlayer } from '../components/Stage'
@@ -230,9 +231,38 @@ function LiveRoom({
   // Duck the movie while someone else is talking.
   const effectiveVolume = call.state.someoneSpeaking ? volume * 0.35 : volume
 
-  const shareIssues = useShareIssues(call.state.shared.picture, call.state.shared.hasAudio)
+  const { shareTab: setTabShare, shareVideo } = call
+  const videos = useTabVideos(
+    extension !== null && snap.phase === 'live' && canControl,
+    shareVideo,
+    (reason) => {
+      void setTabShare(false)
+      toast(m.videoEnded[reason], 'warning')
+    },
+  )
+  const { open: openVideo, close: closeVideo } = videos
+  const playFound = useCallback(
+    async (tabId: number) => {
+      const failed = await openVideo(tabId)
+      if (failed) return toast(m.videoEnded[failed], 'warning')
+      if (call.identity)
+        client.load({
+          mediaId: `livekit:${call.identity}`,
+          title: `${name}'s video`,
+          source: { kind: 'tab' },
+        })
+    },
+    [call.identity, client, name, openVideo, toast],
+  )
+
+  // A video without sound is the film's own choice, unlike a tab shared without it.
+  const shareIssues = useShareIssues(
+    call.state.shared.picture,
+    call.state.shared.hasAudio || videos.active,
+  )
   const shareTab = useCallback(async () => {
     if (call.state.sharing) {
+      closeVideo()
       await call.shareTab(false)
       return
     }
@@ -245,16 +275,19 @@ function LiveRoom({
         source: { kind: 'tab' },
       })
     }
-  }, [call, canControl, client, name, toast])
+  }, [call, canControl, client, closeVideo, name, toast])
 
   const connectExtension = useCallback(async () => {
     const token = client.memberToken
     if (!token) return
     const ok = await bindExtension({ roomId, name, token, wsUrl: wsUrl(roomId) })
     // The extension takes over from a share, which would otherwise keep running unseen.
-    if (ok && call.state.sharing) await call.shareTab(false)
+    if (ok && call.state.sharing) {
+      closeVideo()
+      await call.shareTab(false)
+    }
     toast(ok ? m.extensionReady : m.extensionMissing, ok ? 'success' : 'warning')
-  }, [call, client, name, roomId, toast])
+  }, [call, client, closeVideo, name, roomId, toast])
 
   const fullscreen = useCallback(() => {
     const el = stageRef.current
@@ -352,6 +385,10 @@ function LiveRoom({
                 ownShare={snap.playback.mediaId === `livekit:${snap.me}`}
                 shareIssues={shareIssues}
                 onShareTab={() => void shareTab()}
+                found={videos.found}
+                openingTab={videos.opening}
+                sharingVideo={videos.active}
+                onPlayFound={(tabId) => void playFound(tabId)}
                 callReady={call.state.status === 'connected'}
                 extension={extension}
                 onUseExtension={() => void connectExtension()}

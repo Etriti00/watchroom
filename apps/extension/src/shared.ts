@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { RoomId, Token } from '@watchroom/protocol'
+import { MediaEnd, MediaSignal, RoomId, Token } from '@watchroom/protocol'
 import { MediaReport } from './media-message'
 
 export { APP_ORIGINS } from './origins'
@@ -38,6 +38,9 @@ export const RuntimeRequest = z.discriminatedUnion('kind', [
   MediaReport,
   // The sender's document was closed or left.
   z.object({ kind: z.literal('frameGone') }),
+  // From the page that plays the video the host picked.
+  z.object({ kind: z.literal('mediaSignal'), session: z.string().uuid(), signal: MediaSignal }),
+  z.object({ kind: z.literal('mediaEnded'), session: z.string().uuid(), reason: MediaEnd }),
 ])
 export type RuntimeRequest = z.infer<typeof RuntimeRequest>
 

@@ -111,6 +111,11 @@ export class MediaScanner {
     this.last = ''
   }
 
+  /** The element a report named, while it is still on the page. */
+  element(id: string): HTMLMediaElement | null {
+    return [...this.media].find((el) => el.isConnected && this.ids.get(el) === id) ?? null
+  }
+
   private watch(root: Document | ShadowRoot): void {
     if (this.roots.has(root)) return
     this.roots.add(root)

@@ -1,8 +1,15 @@
 import { FrameReports, type TabMedia } from '@watchroom/client'
 import { z } from 'zod'
-import { RoomId } from '@watchroom/protocol'
+import {
+  RoomId,
+  type BridgeFromExtension,
+  type FoundMedia,
+  type MediaEnd,
+  type MediaSignal,
+} from '@watchroom/protocol'
 import { toFrameReport, type MediaReport } from './media-message'
 import { APP_ORIGINS } from './origins'
+import { SITES } from './sites'
 
 const PARTY_TAB_KEY = 'partyTab'
 
@@ -13,7 +20,18 @@ interface Found {
   frames: FrameReports
   /** The document each frame's report came from. Firefox may not name it. */
   documents: Map<number, string | undefined>
+  /** Host name of the page, to tell tabs apart. */
+  site: string
 }
+
+/** The video the host picked, and the frame that sends it. */
+interface Session {
+  id: string
+  tabId: number
+  frameId: number
+}
+
+const MAX_FOUND = 20
 
 function isPartyPage(url: string | undefined, roomId: string): boolean {
   if (!url) return false
@@ -31,6 +49,8 @@ function isPartyPage(url: string | undefined, roomId: string): boolean {
 export class MediaDetector {
   readonly #tabs = new Map<number, Found>()
   #on = false
+  #session: Session | null = null
+  #lastFound = ''
   /** One change at a time, so a tab that closes cannot overtake one that joins. */
   #queue: Promise<unknown> = Promise.resolve()
 
@@ -39,6 +59,7 @@ export class MediaDetector {
     browser.tabs.onRemoved.addListener((tabId) => {
       this.#tabs.delete(tabId)
       this.#recheck()
+      void this.#run(() => this.#tellParty())
     })
     browser.tabs.onUpdated.addListener((_tabId, change) => {
       if (change.url !== undefined || change.status !== undefined) this.#recheck()
@@ -66,14 +87,27 @@ export class MediaDetector {
     return this.#run(() => Promise.resolve(this.#on))
   }
 
-  report(tabId: number, frameId: number, documentId: string | undefined, r: MediaReport) {
+  report(
+    tabId: number,
+    frameId: number,
+    documentId: string | undefined,
+    site: string,
+    r: MediaReport,
+  ) {
     return this.#run(async () => {
       if (!this.#on) return
-      const tab = this.#tabs.get(tabId) ?? { frames: new FrameReports(), documents: new Map() }
+      const tab = this.#tabs.get(tabId) ?? {
+        frames: new FrameReports(),
+        documents: new Map(),
+        site,
+      }
+      // A player is often an iframe of another site; people know the page around it.
+      if (frameId === 0) tab.site = site
       this.#tabs.set(tabId, tab)
       tab.frames.update(toFrameReport(frameId, r))
       tab.documents.set(frameId, documentId)
       await this.#showBadge(tabId)
+      await this.#tellParty()
     })
   }
 
@@ -85,12 +119,103 @@ export class MediaDetector {
       tab.frames.removeFrame(frameId)
       tab.documents.delete(frameId)
       await this.#showBadge(tabId)
+      await this.#tellParty()
+    })
+  }
+
+  /** The party tab asks what was found so far. Nobody else gets an answer. */
+  list(partyTabId: number): Promise<BridgeFromExtension | null> {
+    return this.#run(async () =>
+      (await this.#stored())?.tabId === partyTabId && this.#on
+        ? { type: 'ext.media.found', media: this.#found() }
+        : null,
+    )
+  }
+
+  /** The host picked a tab's video. One at a time: an earlier one ends. */
+  open(partyTabId: number, session: string, tabId: number): Promise<BridgeFromExtension | null> {
+    return this.#run(async () => {
+      if (!this.#on || (await this.#stored())?.tabId !== partyTabId) return null
+      const refuse = (reason: MediaEnd) => ({ type: 'ext.media.ended', session, reason }) as const
+      const main = this.detection(tabId)
+      if (!main) return refuse('gone')
+      if (main.encrypted) return refuse('encrypted')
+      this.#session = { id: session, tabId, frameId: main.frameId }
+      const sent = await this.#toPlayer({ kind: 'mediaOpen', session, id: main.candidate.id })
+      return sent ? null : refuse('gone')
+    })
+  }
+
+  /** From the party tab to the page that plays the video. */
+  answer(partyTabId: number, session: string, signal: MediaSignal): Promise<void> {
+    return this.#run(async () => {
+      if (this.#session?.id !== session || (await this.#stored())?.tabId !== partyTabId) return
+      await this.#toPlayer({ kind: 'mediaAnswer', session, signal })
+    })
+  }
+
+  /** From the page to the party tab, and only from the very frame the host picked. */
+  fromPlayer(
+    tabId: number,
+    frameId: number,
+    msg: Extract<BridgeFromExtension, { session: string }>,
+  ): Promise<void> {
+    return this.#run(async () => {
+      const s = this.#session
+      if (s?.id !== msg.session || s.tabId !== tabId || s.frameId !== frameId) return
+      if (msg.type === 'ext.media.ended') this.#session = null
+      await this.#toParty(msg)
     })
   }
 
   /** The tab's main media. For the extension's own pages only. */
   detection(tabId: number): TabMedia | null {
     return this.#tabs.get(tabId)?.frames.main() ?? null
+  }
+
+  #found(): FoundMedia[] {
+    return [...this.#tabs.entries()]
+      .flatMap(([tabId, { site }]) => {
+        const main = this.detection(tabId)
+        return main
+          ? [
+              {
+                tabId,
+                site,
+                kind: main.candidate.kind,
+                encrypted: main.encrypted,
+                ownAccounts: SITES.some((x) => x.hosts.includes(site)),
+              },
+            ]
+          : []
+      })
+      .slice(0, MAX_FOUND)
+  }
+
+  async #tellParty(): Promise<void> {
+    if (!this.#on) return
+    const media = this.#found()
+    const key = JSON.stringify(media)
+    if (key === this.#lastFound) return
+    this.#lastFound = key
+    await this.#toParty({ type: 'ext.media.found', media })
+  }
+
+  async #toParty(payload: BridgeFromExtension): Promise<void> {
+    const party = await this.#stored()
+    if (party)
+      await browser.tabs
+        .sendMessage(party.tabId, { kind: 'toApp', payload }, { frameId: 0 })
+        .catch(() => {})
+  }
+
+  #toPlayer(msg: object): Promise<boolean> {
+    const s = this.#session
+    if (!s) return Promise.resolve(false)
+    return browser.tabs.sendMessage(s.tabId, msg, { frameId: s.frameId }).then(
+      () => true,
+      () => false,
+    )
   }
 
   #run<T>(step: () => Promise<T>): Promise<T> {
@@ -125,6 +250,8 @@ export class MediaDetector {
   async #stop(): Promise<void> {
     await browser.storage.session.remove(PARTY_TAB_KEY)
     this.#on = false
+    this.#session = null
+    this.#lastFound = ''
     this.#tabs.clear()
     await this.#tellTabs(false)
   }

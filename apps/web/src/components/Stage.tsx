@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertTriangle,
+  Clapperboard,
   ExternalLink,
   Link2,
   MonitorUp,
@@ -10,6 +11,7 @@ import {
 } from 'lucide-react'
 import {
   classifyUrl,
+  type FoundMedia,
   type MediaSource,
   type PlaybackState,
   type Reaction,
@@ -48,6 +50,12 @@ interface StageProps {
   ownShare: boolean
   shareIssues: CaptureIssue[]
   onShareTab: () => void
+  /** Videos in this person's other tabs. */
+  found: FoundMedia[]
+  openingTab: number | null
+  /** What is being shared is a tab's video, not the whole tab. */
+  sharingVideo: boolean
+  onPlayFound: (tabId: number) => void
   callReady: boolean
   extension: string | null
   onUseExtension: () => void
@@ -287,8 +295,10 @@ function TabView(p: StageProps) {
     return (
       <Card>
         <MonitorUp className="mx-auto size-8 text-accent" aria-hidden />
-        <h2 className="mt-3 text-xl font-semibold">{m.sharing}</h2>
-        <p className="mt-2 text-fg-muted">{m.headphones}</p>
+        <h2 className="mt-3 text-xl font-semibold">
+          {p.sharingVideo ? m.sharingVideo : m.sharing}
+        </h2>
+        <p className="mt-2 text-fg-muted">{p.sharingVideo ? m.sharingVideoHelp : m.headphones}</p>
         <div role="status">
           {issue && (
             <div className="mt-4 flex gap-3 rounded-control border border-warning p-4 text-left">
@@ -303,7 +313,7 @@ function TabView(p: StageProps) {
             </div>
           )}
         </div>
-        {issue && (
+        {(issue || p.sharingVideo) && (
           <div className="mt-4 flex flex-wrap justify-center gap-3">
             {issue === 'black_picture' && p.extension && (
               <button
@@ -451,6 +461,7 @@ function SourcePicker(p: StageProps & { stopped: boolean }) {
           {m.pickTitle}
         </h2>
         <p className="mt-1 text-center text-fg-muted">{m.pickBody}</p>
+        {p.extension && <FoundVideos {...p} />}
         <form onSubmit={submit} noValidate className="mt-8">
           <label
             htmlFor="source-url"
@@ -509,6 +520,55 @@ function SourcePicker(p: StageProps & { stopped: boolean }) {
         </div>
       </div>
     </div>
+  )
+}
+
+function FoundVideos(p: StageProps) {
+  const videos = p.found.filter((f) => f.kind === 'video')
+  return (
+    <section aria-labelledby="found-title" className="mt-8">
+      <h3 id="found-title" className="flex items-center gap-2 text-sm font-medium">
+        <Clapperboard className="size-4" aria-hidden /> {m.foundTitle}
+      </h3>
+      <div role="status">
+        {videos.length === 0 && <p className="mt-1.5 text-sm text-fg-subtle">{m.foundNone}</p>}
+      </div>
+      <ul className="mt-2 grid gap-2">
+        {videos.map((f) => (
+          <li
+            key={f.tabId}
+            className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-4"
+          >
+            <div className="min-w-0 flex-1 basis-56">
+              <p className="truncate font-semibold">{m.foundOn(f.site)}</p>
+              <p className="mt-0.5 text-sm text-fg-muted">
+                {f.encrypted
+                  ? f.ownAccounts
+                    ? m.foundEncrypted
+                    : m.foundUnsupported
+                  : p.callReady
+                    ? m.foundHelp
+                    : m.callUnavailable}
+              </p>
+            </div>
+            {(!f.encrypted || f.ownAccounts) && (
+              <button
+                onClick={() => (f.encrypted ? p.onUseExtension() : p.onPlayFound(f.tabId))}
+                disabled={!f.encrypted && (!p.callReady || p.openingTab !== null)}
+                aria-label={`${f.encrypted ? m.useExtension : m.playFound}: ${m.foundOn(f.site)}`}
+                className="h-11 rounded-control px-5 font-semibold text-accent-fg brand-gradient disabled:opacity-50"
+              >
+                {f.encrypted
+                  ? m.useExtension
+                  : p.openingTab === f.tabId
+                    ? m.openingFound
+                    : m.playFound}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   )
 }
 

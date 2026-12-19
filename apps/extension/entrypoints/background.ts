@@ -41,7 +41,7 @@ async function handleBridge(payload: unknown): Promise<BridgeFromExtension | nul
       await browser.storage.session.set({ [BINDING_KEY]: binding })
       return { type: 'ext.bound', roomId: binding.roomId }
     }
-    case 'ext.unbind':
+    default:
       // Handled by the caller, which knows the tab.
       return null
   }
@@ -63,14 +63,40 @@ export default defineBackground(() => {
       if (r.kind === 'mediaReport' || r.kind === 'frameGone') {
         if (tabId === undefined || frameId === undefined) return null
         if (r.kind === 'frameGone') await detector.frameGone(tabId, frameId, documentId)
-        else await detector.report(tabId, frameId, documentId, r)
+        else {
+          const origin = sender.origin ?? new URL(sender.url ?? 'about:blank').origin
+          const site = URL.canParse(origin) ? new URL(origin).hostname : ''
+          await detector.report(tabId, frameId, documentId, site, r)
+        }
+        return null
+      }
+      // Any page may send these two, but only the frame the host picked is listened to.
+      if (r.kind === 'mediaSignal' || r.kind === 'mediaEnded') {
+        if (tabId === undefined || frameId === undefined) return null
+        const { session } = r
+        await detector.fromPlayer(
+          tabId,
+          frameId,
+          r.kind === 'mediaSignal'
+            ? { type: 'ext.media.signal', session, signal: r.signal }
+            : { type: 'ext.media.ended', session, reason: r.reason },
+        )
         return null
       }
       if (r.kind === 'bridge') {
         // Only the bridge script running on our own app origin may bind rooms.
         if (role !== 'app') return null
+        const msg = BridgeToExtension.safeParse(r.payload).data
+        if (tabId !== undefined) {
+          if (msg?.type === 'ext.media.list') return detector.list(tabId)
+          if (msg?.type === 'ext.media.open') return detector.open(tabId, msg.session, msg.tabId)
+          if (msg?.type === 'ext.media.signal') {
+            await detector.answer(tabId, msg.session, msg.signal)
+            return null
+          }
+        }
         // A tab whose party ended may not end a newer party that another tab joined.
-        if (BridgeToExtension.safeParse(r.payload).data?.type === 'ext.unbind') {
+        if (msg?.type === 'ext.unbind') {
           if (tabId !== undefined && (await detector.leave(tabId)))
             await browser.storage.session.remove(BINDING_KEY)
           return null

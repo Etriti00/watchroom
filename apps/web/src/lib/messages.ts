@@ -39,9 +39,24 @@ export const m = {
   pasteLink: 'Paste a video link',
   pasteHelp: 'YouTube, .mp4, .webm or .m3u8 links work. The link must be https.',
   play: 'Play',
+  foundTitle: 'Found in your other tabs',
+  foundHelp: 'Sends only the video and its sound, not the rest of the tab.',
+  foundNone: 'Open a video in another tab and it appears here.',
+  foundOn: (site: string) => `Video on ${site}`,
+  playFound: 'Play for everyone',
+  openingFound: 'Connecting…',
+  foundEncrypted:
+    'This site protects its videos, so everyone plays it on their own account, in sync.',
+  foundUnsupported: 'This site protects its videos, and the extension does not support it yet.',
+  videoEnded: {
+    gone: 'That video is no longer available. Open it again, then pick it here.',
+    blocked: 'This site does not let the browser pass on its video. Share the tab instead.',
+    encrypted: 'This video is protected, so the browser does not pass it on.',
+    unsupported: 'The video could not be sent. Try again, or share the tab instead.',
+  },
   shareTab: 'Share a browser tab',
   shareTabHelp:
-    'Stream any tab to the party. Copy protected sites like Netflix show black, use the extension for those.',
+    'Sends the whole tab. Use it when a video is not found or cannot be sent by itself.',
   useSites: 'Watch Netflix, YouTube and more on your own accounts',
   useSitesHelp:
     'Everyone plays the title on their own account and the Watchroom extension keeps you in sync.',
@@ -104,6 +119,9 @@ export const m = {
   linkError: 'This link does not allow other sites to play it. Try sharing a tab instead.',
   newHost: (name: string) => `${name} is now the host`,
   sharing: 'You are sharing a tab',
+  sharingVideo: 'Your friends are watching your video',
+  sharingVideoHelp:
+    'Play, pause and skip in the tab where it plays, and keep that tab open. Use headphones so the call does not echo it.',
   stopSharing: 'Stop sharing',
   useExtension: 'Use the extension',
   waitingForShare: 'Waiting for the shared tab',
