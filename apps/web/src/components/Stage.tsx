@@ -52,10 +52,11 @@ interface StageProps {
   onShareTab: () => void
   /** Videos in this person's other tabs. */
   found: FoundMedia[]
-  openingTab: number | null
-  /** What is being shared is a tab's video, not the whole tab. */
-  sharingVideo: boolean
-  onPlayFound: (tabId: number) => void
+  openingId: string | null
+  /** The video being shared, when it is not a whole tab. */
+  sharedVideo: FoundMedia | null
+  onPlayFound: (media: FoundMedia) => void
+  isHost: boolean
   callReady: boolean
   extension: string | null
   onUseExtension: () => void
@@ -240,6 +241,12 @@ function YouTubePlayer(p: StageProps & { source: Extract<MediaSource, { kind: 'y
   )
 }
 
+/** For when a focused button disappeared. Never takes the focus from something else. */
+function focusIfLost(el: HTMLElement | null): void {
+  const focused = document.activeElement
+  if (!focused || focused === document.body) el?.focus()
+}
+
 function TabView(p: StageProps) {
   const ref = useRef<HTMLVideoElement>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
@@ -289,16 +296,23 @@ function TabView(p: StageProps) {
     }
   }, [watching])
 
+  // The button that started the share is gone, so keyboard and screen reader users continue here.
+  const sharingTitle = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (p.sharing) focusIfLost(sharingTitle.current)
+  }, [p.sharing])
+
   if (p.sharing) {
     // One at a time: without a picture, sound does not matter yet.
     const issue = p.shareIssues[0]
     return (
       <Card>
         <MonitorUp className="mx-auto size-8 text-accent" aria-hidden />
-        <h2 className="mt-3 text-xl font-semibold">
-          {p.sharingVideo ? m.sharingVideo : m.sharing}
+        <h2 ref={sharingTitle} tabIndex={-1} className="mt-3 text-xl font-semibold outline-none">
+          {p.sharedVideo ? m.sharingVideo : m.sharing}
         </h2>
-        <p className="mt-2 text-fg-muted">{p.sharingVideo ? m.sharingVideoHelp : m.headphones}</p>
+        {p.sharedVideo && <p className="mt-2 font-medium break-words">{titleOf(p.sharedVideo)}</p>}
+        <p className="mt-2 text-fg-muted">{p.sharedVideo ? m.sharingVideoHelp : m.headphones}</p>
         <div role="status">
           {issue && (
             <div className="mt-4 flex gap-3 rounded-control border border-warning p-4 text-left">
@@ -313,7 +327,7 @@ function TabView(p: StageProps) {
             </div>
           )}
         </div>
-        {(issue || p.sharingVideo) && (
+        {(issue || p.sharedVideo) && (
           <div className="mt-4 flex flex-wrap justify-center gap-3">
             {issue === 'black_picture' && p.extension && (
               <button
@@ -416,8 +430,7 @@ function SourcePicker(p: StageProps & { stopped: boolean }) {
   // The button that stopped the share is gone, so keyboard users continue here. A share can also end
   // by itself while the host types in the chat; taking the focus would turn letters into shortcuts.
   useEffect(() => {
-    const focused = document.activeElement
-    if (p.stopped && (!focused || focused === document.body)) title.current?.focus()
+    if (p.stopped) focusIfLost(title.current)
   }, [p.stopped])
   const [url, setUrl] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -461,7 +474,7 @@ function SourcePicker(p: StageProps & { stopped: boolean }) {
           {m.pickTitle}
         </h2>
         <p className="mt-1 text-center text-fg-muted">{m.pickBody}</p>
-        {p.extension && <FoundVideos {...p} />}
+        {p.isHost && <FoundVideos {...p} />}
         <form onSubmit={submit} noValidate className="mt-8">
           <label
             htmlFor="source-url"
@@ -483,7 +496,12 @@ function SourcePicker(p: StageProps & { stopped: boolean }) {
             />
             <button
               type="submit"
-              className="h-12 rounded-control px-6 font-semibold text-accent-fg brand-gradient"
+              className={`h-12 rounded-control px-6 font-semibold ${
+                // One main button: a found video is the quicker choice.
+                p.isHost && p.found.some((f) => f.kind === 'video' && !f.encrypted)
+                  ? 'border border-line hover:border-accent'
+                  : 'text-accent-fg brand-gradient'
+              }`}
             >
               {m.play}
             </button>
@@ -523,50 +541,85 @@ function SourcePicker(p: StageProps & { stopped: boolean }) {
   )
 }
 
+const titleOf = (f: FoundMedia) => f.title || f.site
+
 function FoundVideos(p: StageProps) {
+  const heading = useRef<HTMLHeadingElement>(null)
   const videos = p.found.filter((f) => f.kind === 'video')
+  const opening = videos.find((f) => f.id === p.openingId)
+  const ids = videos.map((f) => f.id).join(' ')
+  const hadFocus = useRef(false)
+  useEffect(() => {
+    if (hadFocus.current) focusIfLost(heading.current)
+  }, [ids])
+
   return (
-    <section aria-labelledby="found-title" className="mt-8">
-      <h3 id="found-title" className="flex items-center gap-2 text-sm font-medium">
+    <section
+      aria-labelledby="found-title"
+      className="mt-8"
+      onFocus={() => (hadFocus.current = true)}
+      // A removed element gets no blur event in every browser, so only a real move counts.
+      onBlur={(e) => {
+        if (e.relatedTarget) hadFocus.current = false
+      }}
+    >
+      <h3
+        id="found-title"
+        ref={heading}
+        tabIndex={-1}
+        className="flex items-center gap-2 text-sm font-medium outline-none"
+      >
         <Clapperboard className="size-4" aria-hidden /> {m.foundTitle}
       </h3>
-      <div role="status">
-        {videos.length === 0 && <p className="mt-1.5 text-sm text-fg-subtle">{m.foundNone}</p>}
-      </div>
+      <p role="status" className="sr-only">
+        {opening ? m.openingFoundStatus(titleOf(opening)) : m.foundCount(videos.length)}
+      </p>
+      {videos.length === 0 && (
+        <p className="mt-1.5 text-sm text-fg-subtle">
+          {p.extension ? m.foundNone : m.foundNeedsExtension}
+        </p>
+      )}
       <ul className="mt-2 grid gap-2">
-        {videos.map((f) => (
-          <li
-            key={f.tabId}
-            className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-4"
-          >
-            <div className="min-w-0 flex-1 basis-56">
-              <p className="truncate font-semibold">{m.foundOn(f.site)}</p>
-              <p className="mt-0.5 text-sm text-fg-muted">
-                {f.encrypted
-                  ? f.ownAccounts
-                    ? m.foundEncrypted
-                    : m.foundUnsupported
-                  : p.callReady
-                    ? m.foundHelp
-                    : m.callUnavailable}
-              </p>
-            </div>
-            {(!f.encrypted || f.ownAccounts) && (
-              <button
-                onClick={() => (f.encrypted ? p.onUseExtension() : p.onPlayFound(f.tabId))}
-                disabled={!f.encrypted && (!p.callReady || p.openingTab !== null)}
-                aria-label={`${f.encrypted ? m.useExtension : m.playFound}: ${m.foundOn(f.site)}`}
-                className="h-11 rounded-control px-5 font-semibold text-accent-fg brand-gradient disabled:opacity-50"
-              >
-                {f.encrypted
-                  ? m.useExtension
-                  : p.openingTab === f.tabId
-                    ? m.openingFound
-                    : m.playFound}
-              </button>
-            )}
-          </li>
-        ))}
+        {videos.map((f) => {
+          const ready = p.callReady && p.openingId === null
+          return (
+            <li
+              key={f.id}
+              className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-4"
+            >
+              <div className="min-w-0 flex-1 basis-56">
+                <p className="line-clamp-2 font-semibold break-words" title={titleOf(f)}>
+                  {titleOf(f)}
+                </p>
+                {/* Never cut short: the end of a host name says whose site it is. */}
+                <p className="mt-0.5 text-sm break-all">
+                  {f.site}
+                  {f.player !== null && ` · ${m.foundPlayer(f.player)}`}
+                </p>
+                <p className="mt-0.5 text-sm text-fg-muted">
+                  {f.encrypted
+                    ? f.ownAccounts
+                      ? m.foundOwnAccounts
+                      : m.foundUnsupported
+                    : p.callReady
+                      ? m.foundHelp
+                      : m.callUnavailable}
+                </p>
+              </div>
+              {!f.encrypted && (
+                <button
+                  onClick={() => ready && p.onPlayFound(f)}
+                  // Not disabled, which would drop the focus while connecting.
+                  aria-disabled={!ready}
+                  aria-label={`${p.openingId === f.id ? m.openingFound : m.playFound}: ${titleOf(f)}, ${f.site}`}
+                  className="h-11 rounded-control px-5 font-semibold text-accent-fg brand-gradient aria-disabled:opacity-50"
+                >
+                  {p.openingId === f.id ? m.openingFound : m.playFound}
+                </button>
+              )}
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

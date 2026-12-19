@@ -17,6 +17,7 @@ import { m } from '../lib/messages'
 import { claims, prefs, tokens } from '../lib/storage'
 import { useToast } from '../lib/toast'
 import { useCall } from '../lib/useCall'
+import type { FoundMedia } from '@watchroom/protocol'
 import { useTabVideos } from '../lib/useTabVideos'
 import { useShareIssues } from '../lib/useShareIssues'
 import { Logo } from '../components/Logo'
@@ -232,18 +233,20 @@ function LiveRoom({
   const effectiveVolume = call.state.someoneSpeaking ? volume * 0.35 : volume
 
   const { shareTab: setTabShare, shareVideo } = call
-  const videos = useTabVideos(
-    extension !== null && snap.phase === 'live' && canControl,
-    shareVideo,
-    (reason) => {
+  const isHost = snap.me !== null && snap.me === snap.host
+  const videos = useTabVideos(extension !== null && snap.phase === 'live' && isHost, {
+    start: shareVideo,
+    stop: () => setTabShare(false),
+    ended: (reason) => {
       void setTabShare(false)
       toast(m.videoEnded[reason], 'warning')
     },
-  )
-  const { open: openVideo, close: closeVideo } = videos
+  })
+  const { open: openVideo, close: closeVideo, active: activeVideo } = videos
   const playFound = useCallback(
-    async (tabId: number) => {
-      const failed = await openVideo(tabId)
+    async (media: FoundMedia) => {
+      const failed = await openVideo(media)
+      if (failed === 'cancelled') return
       if (failed) return toast(m.videoEnded[failed], 'warning')
       if (call.identity)
         client.load({
@@ -255,14 +258,39 @@ function LiveRoom({
     [call.identity, client, name, openVideo, toast],
   )
 
-  // A video without sound is the film's own choice, unlike a tab shared without it.
+  // The call can end a share by itself: it dropped or moved, or someone else is the host now.
+  const sending =
+    activeVideo !== null && call.state.sharing && call.state.status === 'connected' && isHost
+  const wasSending = useRef(false)
+  useEffect(() => {
+    if (wasSending.current && !sending && activeVideo) {
+      closeVideo()
+      void setTabShare(false)
+      toast(m.shareInterrupted, 'warning')
+    }
+    wasSending.current = sending
+  }, [activeVideo, closeVideo, sending, setTabShare, toast])
+
+  // When the party plays something else, nothing may keep going out unseen.
+  const ownShare = snap.playback.mediaId === `livekit:${snap.me}`
+  const wasOwnShare = useRef(false)
+  useEffect(() => {
+    if (wasOwnShare.current && !ownShare && (call.state.sharing || activeVideo)) {
+      closeVideo()
+      void setTabShare(false)
+      toast(m.partyMovedOn, 'info')
+    }
+    wasOwnShare.current = ownShare
+  }, [activeVideo, call.state.sharing, closeVideo, ownShare, setTabShare, toast])
+
+  // Only for whole tabs. A film may be dark or silent, and a protected one never gets here.
   const shareIssues = useShareIssues(
-    call.state.shared.picture,
-    call.state.shared.hasAudio || videos.active,
+    activeVideo || videos.opening ? null : call.state.shared.picture,
+    call.state.shared.hasAudio,
   )
   const shareTab = useCallback(async () => {
+    closeVideo()
     if (call.state.sharing) {
-      closeVideo()
       await call.shareTab(false)
       return
     }
@@ -334,7 +362,6 @@ function LiveRoom({
     return <Ended reason={snap.endReason ?? 'not_found'} />
   }
 
-  const isHost = snap.me !== null && snap.me === snap.host
   const waitingNames = snap.playback.waitingFor
     .map((id) => snap.members.find((x) => x.id === id)?.name)
     .filter(Boolean)
@@ -382,13 +409,14 @@ function LiveRoom({
                 volume={effectiveVolume}
                 screen={call.state.screen}
                 sharing={call.state.sharing}
-                ownShare={snap.playback.mediaId === `livekit:${snap.me}`}
+                ownShare={ownShare}
+                isHost={isHost}
                 shareIssues={shareIssues}
                 onShareTab={() => void shareTab()}
                 found={videos.found}
-                openingTab={videos.opening}
-                sharingVideo={videos.active}
-                onPlayFound={(tabId) => void playFound(tabId)}
+                openingId={videos.opening}
+                sharedVideo={activeVideo}
+                onPlayFound={(media) => void playFound(media)}
                 callReady={call.state.status === 'connected'}
                 extension={extension}
                 onUseExtension={() => void connectExtension()}

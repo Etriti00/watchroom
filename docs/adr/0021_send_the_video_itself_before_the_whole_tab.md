@@ -20,10 +20,11 @@ The host picks from the videos the extension found in other tabs. In order of pr
 How the video reaches the party tab:
 
 - **A WebRTC connection between the two tabs**, inside one browser. The background only passes on the messages that set it up, so a stopped worker does not end a running video.
-- **The page that plays the video learns nothing about the party**: no token, room or name. It gets a random session id. The party tab only receives.
-- **The background accepts messages only from the frame the host picked**, and only the party tab may ask for a video.
+- **The page that plays the video learns nothing about the party**: no token, room or name. It gets a random session id. The party tab only receives, and keeps its network addresses to itself: with camera access the browser no longer hides them. The page still sees the one address the connection uses.
+- **The host gets exactly the video that was listed.** Its id names the tab, frame, document and player, and the background accepts messages only from that document. Only the party tab may ask.
 - **Encrypted media is refused twice**: by the background, and by the page script, also when keys appear later.
-- **The party tab learns the host name of a page with a video**, to label it. No address, title or media link leaves the page, and the host name is not sent to the server or to guests.
+- **The party tab learns the tab's title and the host names of the tab and its player**, to label the video. The browser supplies them, so a page cannot pose as another site. They are not sent to the server or to guests, and no address or media link leaves the page.
+- **Sharing stops when the party plays something else**, when the host role moves, or when the call drops. The host is told.
 
 ## Alternatives considered
 

@@ -60,27 +60,31 @@ export default defineBackground(() => {
     const run = async () => {
       // Every page may send these three. They reveal only whether a party is open.
       if (r.kind === 'inParty') return detector.isOn()
-      if (r.kind === 'mediaReport' || r.kind === 'frameGone') {
+      if (
+        r.kind === 'mediaReport' ||
+        r.kind === 'frameGone' ||
+        r.kind === 'mediaSignal' ||
+        r.kind === 'mediaEnded'
+      ) {
         if (tabId === undefined || frameId === undefined) return null
-        if (r.kind === 'frameGone') await detector.frameGone(tabId, frameId, documentId)
-        else {
-          const origin = sender.origin ?? new URL(sender.url ?? 'about:blank').origin
-          const site = URL.canParse(origin) ? new URL(origin).hostname : ''
-          await detector.report(tabId, frameId, documentId, site, r)
-        }
-        return null
-      }
-      // Any page may send these two, but only the frame the host picked is listened to.
-      if (r.kind === 'mediaSignal' || r.kind === 'mediaEnded') {
-        if (tabId === undefined || frameId === undefined) return null
-        const { session } = r
-        await detector.fromPlayer(
-          tabId,
-          frameId,
-          r.kind === 'mediaSignal'
-            ? { type: 'ext.media.signal', session, signal: r.signal }
-            : { type: 'ext.media.ended', session, reason: r.reason },
-        )
+        const origin = sender.origin ?? sender.url ?? ''
+        const host = URL.canParse(origin) ? new URL(origin).hostname : ''
+        const page = { tabId, frameId, documentId, host }
+        if (r.kind === 'mediaReport') await detector.report(page, r)
+        else if (r.kind === 'frameGone') await detector.frameGone(page)
+        // Any page may send these two, but only the document the host picked is listened to.
+        else if (r.kind === 'mediaSignal')
+          await detector.fromPage(page, {
+            type: 'ext.media.signal',
+            session: r.session,
+            signal: r.signal,
+          })
+        else
+          await detector.fromPage(page, {
+            type: 'ext.media.ended',
+            session: r.session,
+            reason: r.reason,
+          })
         return null
       }
       if (r.kind === 'bridge') {
@@ -89,9 +93,13 @@ export default defineBackground(() => {
         const msg = BridgeToExtension.safeParse(r.payload).data
         if (tabId !== undefined) {
           if (msg?.type === 'ext.media.list') return detector.list(tabId)
-          if (msg?.type === 'ext.media.open') return detector.open(tabId, msg.session, msg.tabId)
-          if (msg?.type === 'ext.media.signal') {
-            await detector.answer(tabId, msg.session, msg.signal)
+          if (msg?.type === 'ext.media.open') return detector.open(tabId, msg.session, msg.id)
+          if (msg?.type === 'ext.media.answer') {
+            await detector.answer(tabId, msg.session, msg.sdp)
+            return null
+          }
+          if (msg?.type === 'ext.media.close') {
+            await detector.close(tabId, msg.session)
             return null
           }
         }

@@ -276,7 +276,8 @@ export function useCall(client: RoomClient, enabled: boolean) {
           dtx: false,
           forceStereo: true,
         })
-        return true
+        // The call may have moved to another room meanwhile, without this video.
+        return roomRef.current?.localParticipant === lp
       } catch {
         await lp.setScreenShareEnabled(false).catch(() => {})
         return false

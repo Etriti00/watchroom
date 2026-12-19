@@ -2,11 +2,11 @@ import { APP_ORIGINS } from '../src/origins'
 import { MediaScanner } from '../src/media-scanner'
 import { MediaSender } from '../src/media-sender'
 import type { RuntimeRequest } from '../src/shared'
-import type { MediaSignal } from '@watchroom/protocol'
 
 type SendCommand =
   | { kind: 'mediaOpen'; session: string; id: string }
-  | { kind: 'mediaAnswer'; session: string; signal: MediaSignal }
+  | { kind: 'mediaAnswer'; session: string; sdp: string }
+  | { kind: 'mediaClose'; session: string }
 
 /**
  * Finds videos on any page, in every frame, but only while a Watchroom party tab is open.
@@ -64,8 +64,9 @@ export default defineContentScript({
       }
       if (c.kind === 'mediaAnswer' && c.session === sender?.session) {
         const { media } = sender
-        media.signal(c.signal).catch(() => media.end('unsupported'))
+        media.answer(c.sdp).catch(() => media.end('unsupported'))
       }
+      if (c.kind === 'mediaClose' && c.session === sender?.session) stopSending()
     })
     // A removed iframe or a page left behind has no video any more. It can come back from the
     // back and forward cache.

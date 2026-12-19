@@ -39,15 +39,24 @@ export const m = {
   pasteLink: 'Paste a video link',
   pasteHelp: 'YouTube, .mp4, .webm or .m3u8 links work. The link must be https.',
   play: 'Play',
-  foundTitle: 'Found in your other tabs',
+  foundTitle: 'Videos in your other tabs',
   foundHelp: 'Sends only the video and its sound, not the rest of the tab.',
   foundNone: 'Open a video in another tab and it appears here.',
-  foundOn: (site: string) => `Video on ${site}`,
+  foundCount: (n: number) =>
+    n === 0
+      ? ''
+      : n === 1
+        ? '1 video found in your other tabs'
+        : `${n} videos found in your other tabs`,
+  foundNeedsExtension: 'With the Watchroom extension, videos in your other tabs appear here.',
+  foundPlayer: (host: string) => `Player from ${host}`,
   playFound: 'Play for everyone',
   openingFound: 'Connecting…',
-  foundEncrypted:
-    'This site protects its videos, so everyone plays it on their own account, in sync.',
-  foundUnsupported: 'This site protects its videos, and the extension does not support it yet.',
+  openingFoundStatus: (title: string) => `Connecting to ${title}`,
+  foundOwnAccounts:
+    'This site protects its videos. Go to that tab and click “Watch with your party”: everyone plays it on their own account, in sync.',
+  foundUnsupported:
+    'This site protects its videos, so it cannot be sent. You can try sharing the tab below, but your friends may see black.',
   videoEnded: {
     gone: 'That video is no longer available. Open it again, then pick it here.',
     blocked: 'This site does not let the browser pass on its video. Share the tab instead.',
@@ -120,6 +129,8 @@ export const m = {
   newHost: (name: string) => `${name} is now the host`,
   sharing: 'You are sharing a tab',
   sharingVideo: 'Your friends are watching your video',
+  shareInterrupted: 'The call was interrupted, so your video stopped. Pick it again to continue.',
+  partyMovedOn: 'The party is playing something else, so your share stopped.',
   sharingVideoHelp:
     'Play, pause and skip in the tab where it plays, and keep that tab open. Use headphones so the call does not echo it.',
   stopSharing: 'Stop sharing',
