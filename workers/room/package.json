@@ -12,7 +12,7 @@
   "dependencies": {
     "@watchroom/protocol": "workspace:*",
     "@watchroom/sync-core": "workspace:*",
-    "hono": "^5.0.0",
+    "hono": "^5.0.3",
     "jose": "^6.3.1"
   },
   "devDependencies": {
